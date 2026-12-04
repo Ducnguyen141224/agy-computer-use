@@ -24,11 +24,11 @@ internal sealed class LayeredSurface : IDisposable
         bitmap = new Bitmap(width, height, width * 4, PixelFormat.Format32bppPArgb, bits);
         Graphics = Graphics.FromImage(bitmap);
     }
-    internal void Present(IntPtr window, int left, int top)
+    internal void Present(IntPtr window, int left, int top, byte alpha = 255)
     {
         Graphics.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
         var position = new Native.Point(left, top); var size = new Native.Point(Width, Height); var source = new Native.Point();
-        var blend = new Blend { Alpha = 255, Format = 1 };
+        var blend = new Blend { Alpha = alpha, Format = 1 };
         if (!UpdateLayeredWindow(window, IntPtr.Zero, ref position, ref size, dc, ref source, 0, ref blend, 2)) throw new DesktopError("PRESENTATION_UNAVAILABLE", "Windows could not update the presentation surface.");
     }
     public void Dispose()

@@ -39,7 +39,11 @@ internal sealed class PresentationDispatcher
     internal static void Shutdown()
     {
         if (!Shared.IsValueCreated) return;
-        var dispatcher = Shared.Value; dispatcher.closed = true;
-        dispatcher.control?.BeginInvoke(new Action(Application.ExitThread)); dispatcher.thread.Join(1500);
+        var dispatcher = Shared.Value;
+        if (dispatcher.closed) return;
+        dispatcher.closed = true;
+        try { dispatcher.control?.BeginInvoke(new Action(Application.ExitThread)); } catch { }
+        dispatcher.thread.Join(1500);
+        dispatcher.ready.Dispose();
     }
 }

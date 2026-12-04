@@ -10,6 +10,7 @@ internal sealed class StaDispatcher : IDisposable
     private readonly ManualResetEventSlim ready = new();
     private Control? control;
     private Exception? startupError;
+    private volatile bool closed;
     private StaDispatcher()
     {
         thread = new Thread(() =>
@@ -34,6 +35,7 @@ internal sealed class StaDispatcher : IDisposable
     internal static T Run<T>(Func<T> callback)
     {
         var dispatcher = Shared.Value;
+        if (dispatcher.closed) throw new DesktopError("UI_THREAD_CLOSED", "STA message loop has closed.");
         if (IsCurrent) return callback();
         try { return (T)dispatcher.control!.Invoke(callback)!; }
         catch (System.Reflection.TargetInvocationException error) when (error.InnerException != null)
@@ -47,12 +49,16 @@ internal sealed class StaDispatcher : IDisposable
     {
         if (!Shared.IsValueCreated) return;
         var dispatcher = Shared.Value;
-        if (dispatcher.control is { IsDisposed: false }) dispatcher.control.BeginInvoke(callback);
+        if (!dispatcher.closed && dispatcher.control is { IsDisposed: false })
+        {
+            try { dispatcher.control.BeginInvoke(callback); } catch (InvalidOperationException) when (dispatcher.closed) { }
+        }
     }
     public void Dispose()
     {
-        if (control == null || control.IsDisposed) return;
-        control.BeginInvoke(new Action(Application.ExitThread));
+        if (closed || control == null || control.IsDisposed) return;
+        closed = true;
+        try { control.BeginInvoke(new Action(Application.ExitThread)); } catch { }
         thread.Join(1500);
         ready.Dispose();
     }

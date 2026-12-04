@@ -10,11 +10,14 @@ namespace AgyComputerUse;
 internal sealed class HighlightPresenter : Form
 {
     internal const int Pad = 12;
-    private const double FadeMs = 380d;
-    private readonly System.Windows.Forms.Timer clock = new() { Interval = 16 };
+    private const double HoldMs = 4500d;
+    private const double FadeMs = 350d;
+    private const byte SteadyAlpha = 215;
+    private readonly HighResClock clock;
     private LayeredSurface? surface;
     private Rectangle targetBounds;
     private double startedAt;
+    private byte lastAlpha = 255;
     private bool hidden = true;
     private bool released;
 
@@ -24,7 +27,7 @@ internal sealed class HighlightPresenter : Form
     {
         Text = "AGY target highlight"; ShowInTaskbar = false; FormBorderStyle = FormBorderStyle.None;
         AutoScaleMode = AutoScaleMode.None; StartPosition = FormStartPosition.Manual; TopMost = true;
-        clock.Tick += (_, _) => Tick();
+        clock = new HighResClock(Tick, "AGY highlight clock");
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -40,7 +43,8 @@ internal sealed class HighlightPresenter : Form
     {
         g.Clear(Color.Transparent);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        var box = new RectangleF(Pad, Pad, surfaceWidth - Pad * 2 - 1, surfaceHeight - Pad * 2 - 1);
+        var box = new RectangleF(Pad, Pad, Math.Max(2f, surfaceWidth - Pad * 2 - 1), Math.Max(2f, surfaceHeight - Pad * 2 - 1));
+        var baseCorner = Math.Clamp(Math.Min(box.Width, box.Height) * 0.3f, 2f, 6f);
         for (var spread = 6; spread >= 1; spread--)
         {
             var a = (int)Math.Clamp(42 * opacity * Math.Exp(-spread / 2.5), 0, 255);
@@ -48,12 +52,13 @@ internal sealed class HighlightPresenter : Form
             using var glow = new Pen(Color.FromArgb(a, PresentationTheme.Aura), 2f);
             using var path = new GraphicsPath();
             var r = RectangleF.Inflate(box, spread, spread);
-            path.AddRoundedRectangle(r, new SizeF(6 + spread, 6 + spread));
+            var rc = Math.Min(baseCorner + spread, Math.Min(r.Width, r.Height) / 2f);
+            path.AddRoundedRectangle(r, new SizeF(rc, rc));
             g.DrawPath(glow, path);
         }
         using var edge = new Pen(Color.FromArgb((int)Math.Clamp(235 * opacity, 0, 255), PresentationTheme.Edge), 2.2f);
         using var frame = new GraphicsPath();
-        frame.AddRoundedRectangle(box, new SizeF(6, 6));
+        frame.AddRoundedRectangle(box, new SizeF(baseCorner, baseCorner));
         g.DrawPath(edge, frame);
     }
 
@@ -72,25 +77,33 @@ internal sealed class HighlightPresenter : Form
         if (CursorOverlay.HasEnabledProfile || bounds.Width <= 0 || bounds.Height <= 0) { Rest(); return; }
         var clamped = Rectangle.Intersect(bounds, SystemInformation.VirtualScreen);
         if (clamped.Width <= 0 || clamped.Height <= 0) return;
+        var sameBox = !hidden && targetBounds == clamped && surface != null;
         targetBounds = clamped;
         startedAt = Now;
         var w = Math.Min(clamped.Width + Pad * 2, 2400);
         var h = Math.Min(clamped.Height + Pad * 2, 1600);
-        if (surface == null || surface.Width != w || surface.Height != h)
+        if (!sameBox)
         {
-            surface?.Dispose();
-            surface = new LayeredSurface(w, h);
+            if (surface == null || surface.Width != w || surface.Height != h)
+            {
+                surface?.Dispose();
+                surface = new LayeredSurface(w, h);
+            }
+            PaintFrame(surface.Graphics, surface.Width, surface.Height, 1f);
         }
         hidden = false;
-        Render(1f);
+        var display = PresentationTheme.GetDisplayMetrics(clamped);
+        clock.SetTargetHz(display.TargetClockHz);
+        PresentAlpha(SteadyAlpha);
         if (!Visible) Show();
-        clock.Start();
+        Native.SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x13);
+        clock.Wake();
     }
 
     internal void Rest()
     {
         hidden = true;
-        clock.Stop();
+        clock.Rest();
         if (Visible) Hide();
     }
 
@@ -98,16 +111,25 @@ internal sealed class HighlightPresenter : Form
     {
         if (hidden || !ControlPresentation.Active || CursorOverlay.HasEnabledProfile) { Rest(); return; }
         var elapsed = Now - startedAt;
-        if (elapsed >= FadeMs) { Rest(); return; }
-        var alpha = (float)Math.Pow(1d - elapsed / FadeMs, 1.4);
-        try { Render(alpha); } catch (DesktopError) { Rest(); }
+        if (elapsed < HoldMs)
+        {
+            if (lastAlpha != SteadyAlpha)
+            {
+                try { PresentAlpha(SteadyAlpha); } catch (DesktopError) { Rest(); }
+            }
+            return;
+        }
+        var fadeElapsed = elapsed - HoldMs;
+        if (fadeElapsed >= FadeMs) { Rest(); return; }
+        var alpha = (byte)Math.Clamp((int)Math.Round(SteadyAlpha * Math.Pow(1d - fadeElapsed / FadeMs, 1.35)), 1, SteadyAlpha);
+        if (alpha == lastAlpha) return;
+        try { PresentAlpha(alpha); } catch (DesktopError) { Rest(); }
     }
 
-    private void Render(float opacity)
+    private void PresentAlpha(byte alpha)
     {
-        if (surface == null) return;
-        PaintFrame(surface.Graphics, surface.Width, surface.Height, opacity);
-        surface.Present(Handle, targetBounds.Left - Pad, targetBounds.Top - Pad);
+        lastAlpha = alpha;
+        surface?.Present(Handle, targetBounds.Left - Pad, targetBounds.Top - Pad, alpha);
     }
 
     protected override void Dispose(bool disposing)

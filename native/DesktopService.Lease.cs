@@ -5,6 +5,7 @@ namespace AgyComputerUse;
 internal sealed partial class DesktopService
 {
     private InputLease? workflowLease;
+    private IDisposable? workflowPresentation;
     private string? workflowLeaseToken;
     private DateTime workflowLeaseDeadline;
     private object WorkflowLease(JsonElement args)
@@ -22,5 +23,9 @@ internal sealed partial class DesktopService
         if (args.Text("operation") != "end" || workflowLeaseToken == null || args.Text("token") != workflowLeaseToken) throw new DesktopError("INVALID_ARGUMENT", "Unknown internal lease token.");
         ReleaseWorkflowLease(); return new { released = true };
     }
-    private void ReleaseWorkflowLease() { workflowLease?.Dispose(); workflowLease = null; workflowLeaseToken = null; }
+    private void EnsureWorkflowPresentation()
+    {
+        if (workflowLease != null && workflowPresentation == null) workflowPresentation = ControlPresentation.Begin();
+    }
+    private void ReleaseWorkflowLease() { workflowPresentation?.Dispose(); workflowPresentation = null; workflowLease?.Dispose(); workflowLease = null; workflowLeaseToken = null; }
 }

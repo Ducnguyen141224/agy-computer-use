@@ -53,7 +53,8 @@ internal static class CursorOverlay
     private static volatile bool suspended = true;
     internal static bool HasEnabledProfile => enabled;
     internal static void Suspend(bool value) { suspended = value; if (form != null) StaDispatcher.Post(() => { if (form != null) { if (suspended) form.Hide(); else if (enabled) { if (!form.Visible) form.Show(); Native.SetWindowPos(form.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x13); } } }); }
-    private static string active = "default";
+    private static volatile string active = "default";
+    private static volatile bool lastDefaultWaited;
     internal static IntPtr WindowHandle;
     internal static object RenderState() => !enabled ? new { rendered = false, caret = (object?)null } : StaDispatcher.Run<object>(() => new { rendered = form?.Visible == true && WindowHandle != IntPtr.Zero, caret = form?.Markers.TryGetValue(active, out var marker) == true && marker.Caret is Rectangle r ? (object)new { x = r.X, y = r.Y, width = r.Width, height = r.Height } : null });
     internal static void SelectAgent(string selected) { active = selected; }
@@ -70,18 +71,25 @@ internal static class CursorOverlay
         WindowHandle = form.Handle;
         return true;
     });
-    internal static void Pointer(int x, int y, bool pulse = false)
+    internal static void Pointer(int x, int y, bool pulse = false, bool immediate = false)
     {
-        ControlPresentation.Pointer(x, y, pulse);
+        ControlPresentation.Pointer(x, y, pulse, immediate);
         if (!enabled) return;
-        StaDispatcher.Run(() => { if (form?.Markers.TryGetValue(active, out var marker) == true && marker.Config.Enabled) { var now = Environment.TickCount64; marker.Move(new(x, y), now); if (pulse) marker.Pulse = now; form.Invalidate(); } return true; });
+        StaDispatcher.Run(() => { if (form?.Markers.TryGetValue(active, out var marker) == true && marker.Config.Enabled) { var now = Environment.TickCount64; if (immediate) { marker.From = marker.Target = new(x, y); marker.Duration = 0; marker.Moved = now; } else marker.Move(new(x, y), now); if (pulse) marker.Pulse = now + marker.Duration; form.Invalidate(); } return true; });
     }
-    internal static void Highlight(System.Windows.Rect rect, bool caret, bool pulse, bool pressable = false)
+    internal static void Highlight(System.Windows.Rect rect, bool caret, bool pulse, bool pressable = false, string? caption = null, bool waitGlide = true, PointerCue cue = PointerCue.None)
     {
+        lastDefaultWaited = false;
         if (!rect.IsEmpty && rect.Width > 0 && rect.Height > 0)
         {
+            var box = Rectangle.FromLTRB((int)rect.Left, (int)rect.Top, (int)rect.Right, (int)rect.Bottom);
+            if (!enabled)
+            {
+                lastDefaultWaited = ControlPresentation.Approach(box, null, pulse, caption, immediate: false, waitGlide: waitGlide, cue: cue);
+                return;
+            }
+            if (caption != null) ControlPresentation.SetActionCaption(caption);
             ControlPresentation.Pointer((int)(rect.X + rect.Width / 2), (int)(rect.Y + rect.Height / 2), pulse);
-            if (!enabled) ControlPresentation.FlashHighlight(Rectangle.FromLTRB((int)rect.Left, (int)rect.Top, (int)rect.Right, (int)rect.Bottom));
         }
         if (!enabled || rect.IsEmpty || rect.Width <= 0 || rect.Height <= 0) return;
         StaDispatcher.Run(() =>
@@ -93,7 +101,7 @@ internal static class CursorOverlay
                 marker.Highlighted = now; marker.Caret = null;
                 marker.Pressable = pressable;
                 marker.Move(new((float)(rect.X + rect.Width / 2), (float)(rect.Y + rect.Height / 2)), now);
-                if (pulse) marker.Pulse = now;
+                if (pulse) marker.Pulse = now + marker.Duration;
                 form.Invalidate();
             }
             return true;
@@ -101,7 +109,12 @@ internal static class CursorOverlay
     }
     internal static bool WaitBeforeAction()
     {
-        if (!enabled) return false;
+        if (!enabled)
+        {
+            var w = lastDefaultWaited;
+            lastDefaultWaited = false;
+            return w;
+        }
         var pause = StaDispatcher.Run(() => form?.Markers.TryGetValue(active, out var marker) == true && marker.Config.Enabled && marker.Config.PauseMs > 0 ? Math.Max(0, marker.Duration - (int)(Environment.TickCount64 - marker.Moved)) + marker.Config.PauseMs : 0);
         if (pause <= 0) return false;
         ControlPresentation.Delay(pause);

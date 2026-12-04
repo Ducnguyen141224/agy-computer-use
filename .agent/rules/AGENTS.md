@@ -1,0 +1,10 @@
+# Windows & Chrome Computer Use Routing (`agy-computer-use`)
+
+- **When to Automatically Use `agy-computer-use`**:
+  - **Live Windows Desktop GUI**: Automatically use `agy-computer-use` (`desktop_windows`, `desktop_observe`, `desktop_find`, `desktop_act`, `desktop_read`, `desktop_capture`, `desktop_query`, `desktop_system`, `desktop_run`) whenever the user asks to inspect, launch, click, type into, scroll, capture, read notifications/clipboard/tray, or test/operate any live Windows desktop app or native dialog.
+  - **Signed-In Chrome & Visual Web Control**: Automatically use `agy-computer-use` (`browser_session`, `browser_tabs`, `browser_read`, `browser_act`, `browser_wait`, `browser_capture`, `browser_dialog`, or `desktop_run` with `browser.*`) whenever a web task needs the user's **running, signed-in Google Chrome** (e.g., Facebook, Gmail, authenticated dashboards) via safe isolated work tabs, live Codex-style visual browser control on screen, or combined Desktop + Browser workflows.
+  - **Tool Priority**: Prefer `agy-computer-use` over `windows-mcp`, `chrome-mcp`, `edge-mcp`, or ad-hoc PowerShell `SendKeys`/Win32 scripts. Read the `agy-computer-use` skill (`SKILL.md`) before multi-step UI tasks, or delegate long UI sequences to the `computer-operator` subagent to keep your context clean.
+  - **Continuous Single-Flow Lifecycle**: Once an action starts, `agy-computer-use` drives the main OS cursor smoothly at 120–240Hz and keeps the Codex border/banner continuously visible across the entire flow without blinking. **Never call `control_end` or `browser_session end` mid-flow between steps** — execute the entire flow from start to finish, then call `browser_session` (`operation: "end"`) and `desktop_system` (`operation: "control_end"`) **once** when completely done. Never auto-resume after `USER_STOPPED` (Escape) without a new explicit user instruction.
+
+- **When NOT to Use `agy-computer-use`**:
+  - Do **not** use GUI/browser automation for source-code reading or editing (`read_file`, `edit_file`, `write_file`), terminal builds/tests/git/HTTP CLI (`run_command`), or static public documentation searches (`search_web`).

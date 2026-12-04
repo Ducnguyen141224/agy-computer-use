@@ -8,12 +8,18 @@ const readOperations = new Set(['status','permissions','version','list_apps','li
 const mutates = (method, args) => args.open === true || method === 'act' || method === 'batch' || method === 'read' && args.operation === 'collect' || method === 'system' && !readOperations.has(args.operation);
 const failure = (code, message, details) => ({ ok: false, error: { code, message, details } });
 export class DesktopController {
-  constructor(bridge) { this.bridge = bridge; this.browser = new BrowserController(bridge); this.tail = Promise.resolve(); this.session = 'default'; this.contexts = new Map([['default', new TaskContext()]]); this.runtimes = new Map(); this.generation = 0; this.closed = false; this.stopRun = null; bridge.on?.('controlStop', () => { this.stopRun?.(); void this.browser.stop().catch(()=>{}); for (const runtime of this.runtimes.values()) runtime.close(); this.runtimes.clear(); this.context.invalidate(); }); bridge.on?.('helperReset', error => { if(!this.closed && this.browser.scoped && this.browser.active) void this.browser.stop(error.code==='USER_STOPPED'?'USER_STOPPED':'NATIVE_CONTROL_LOST').catch(()=>{}); }); }
+  constructor(bridge) { this.bridge = bridge; this.browser = new BrowserController(bridge); this.tail = Promise.resolve(); this.session = 'default'; this.contexts = new Map([['default', new TaskContext()]]); this.runtimes = new Map(); this.generation = 0; this.closed = false; this.stopRun = null; bridge.on?.('controlStop', () => { this.stopRun?.(); void this.browser.stop().catch(()=>{}); for (const runtime of this.runtimes.values()) runtime.close(); this.runtimes.clear(); for (const ctx of this.contexts.values()) ctx.invalidate(); }); bridge.on?.('helperReset', error => { if(!this.closed && this.browser.scoped && this.browser.active) void this.browser.stop(error.code==='USER_STOPPED'?'USER_STOPPED':'NATIVE_CONTROL_LOST').catch(()=>{}); }); }
   get context() { if (!this.contexts.has(this.session)) this.contexts.set(this.session, new TaskContext()); return this.contexts.get(this.session); }
   request(name, args, { signal } = {}) {
     // The browser can be waiting without using native I/O: allow explicit stop to interrupt it.
     if (name === 'desktop_system' && args.operation === 'control_stop' && this.browser.scoped && !this.closed) {
-      try { validateCall(tools.find(tool=>tool.name===name),args); return this.#native('system',args,signal).catch(error=>failure(error.code??'NATIVE_ERROR',error.message,error.details)); }
+      try {
+        validateCall(tools.find(tool=>tool.name===name),args);
+        this.bridge.userStopped = true;
+        this.stopRun?.();
+        void this.browser.stop('USER_STOPPED').catch(()=>{});
+        return this.#native('system',args,signal).catch(error=>failure(error.code??'NATIVE_ERROR',error.message,error.details));
+      }
       catch(error) { return Promise.resolve(failure('INVALID_ARGUMENT',error.message)); }
     }
     const work = this.tail.then(async () => {
@@ -31,7 +37,7 @@ export class DesktopController {
         if (this.browser.scoped && name !== 'desktop_run' && !(name==='desktop_system' && ['status','permissions','version','control_status','control_stop','control_resume','control_end'].includes(args.operation))) return failure('BROWSER_SCOPE_ACTIVE','This task is scoped to owned browser tabs. Desktop reads/input are blocked. End browser_session explicitly before a desktop task.');
         if (((['desktop_windows','desktop_observe','desktop_find','desktop_capture','desktop_query','desktop_read','desktop_act','desktop_batch'].includes(name) || (name === 'desktop_run' && !this.browser.scoped)) || name === 'desktop_system' && mutates('system', args)) && !this.bridge.userStopped) {
           const scope = await this.#native('system', { operation: 'control_start' }, signal);
-          const recoveryRead = ['desktop_windows','desktop_observe','desktop_find','desktop_capture','desktop_query'].includes(name) || name === 'desktop_read' && args.operation === 'snapshot';
+          const recoveryRead = ['desktop_windows','desktop_observe','desktop_find','desktop_capture','desktop_query'].includes(name) || name === 'desktop_read' && ['snapshot', 'ocr'].includes(args.operation);
           if (!scope.ok && !(scope.error?.code === 'USER_STOPPED' && recoveryRead)) return scope;
         }
         if (name === 'desktop_run') return await this.#run(args, signal);
@@ -59,7 +65,7 @@ export class DesktopController {
       return reply;
     } catch (error) {
       // A killed helper loses every live runtime namespace, not the task's intent.
-      if (!this.bridge.child) { for (const runtime of this.runtimes.values()) runtime.close(); this.runtimes.clear(); this.context.invalidate(); }
+      if (!this.bridge.child) { for (const runtime of this.runtimes.values()) runtime.close(); this.runtimes.clear(); for (const ctx of this.contexts.values()) ctx.invalidate(); }
       if (mutates(method, args)) this.context.uncertain(method, args, error.code ?? 'NATIVE_ERROR');
       throw error;
     }
@@ -104,6 +110,8 @@ export class DesktopController {
           if (sub === 'session' && ['start','end','handoff','resume_handoff','clear_profile'].includes(parameters.operation)) throw new Error('Browser session lifecycle operations must be direct MCP calls, never workflow steps.');
           if (++steps > (args.max_steps ?? 20)) throw Object.assign(new Error('Workflow step budget exceeded.'), { code: 'STEP_LIMIT' });
           if (sub === 'capture' && artifacts.length >= 2) throw new Error('Workflow image budget exceeded.');
+          const browserMutates = sub === 'act' || (sub === 'tabs' && ['new','navigate','back','forward','reload','activate','close'].includes(parameters.operation)) || (sub === 'dialog' && ['accept','dismiss'].includes(parameters.operation));
+          if (browserMutates) await this.browser.beginWorkflowActivity(controller.signal);
           const reply = await this.browser.request(toolName, parameters, { signal: controller.signal });
           const failed = !reply.ok || reply.data?.verification === 'failed';
           if (failed) {
@@ -156,6 +164,7 @@ export class DesktopController {
     } finally {
       this.stopRun = null;
       signal?.removeEventListener('abort', abort);
+      if (browserMode) await this.browser.endWorkflowActivity().catch(() => {});
       if (lease && this.bridge.child && this.bridge.generation === leaseGeneration) {
         let released = false;
         try { released = (await this.bridge.request('lease', { operation: 'end', token: lease })).ok === true; } catch { }

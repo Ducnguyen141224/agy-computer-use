@@ -8,10 +8,37 @@ const timeout_ms = int(100, 10000);
 const definitions = [
   ['browser_session', 'Connect to the running Chrome by default, using its current login. Chrome must enable and approve remote debugging. New work tabs only; existing personal tabs are not exposed. End/stop disconnects and closes only agent-created tabs. connection:isolated explicitly opts into a separate Chrome/Edge profile. handoff supports manual login/2FA.', obj({ operation: { type: 'string', enum: ['start','info','end','handoff','resume_handoff','list_profiles','clear_profile'] }, connection: {type:'string',enum:['existing','isolated'],default:'existing'}, browser: { type: 'string', enum: ['chrome','edge'] }, headless: { type: 'boolean' }, profile: { type: 'string', minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$' }, reason: str(300) }, ['operation'])],
   ['browser_tabs', 'Create/list/info/navigate/back/forward/reload/activate/close owned tabs. Every existing-tab operation needs its returned tab_id; no active-tab fallback. Popups are quarantined until adopt. Reconcile uncertain delivery only after a fresh read and explicit recovery_note.', obj({ operation: { type: 'string', enum: ['new','list','info','navigate','back','forward','reload','activate','close','adopt','reconcile'] }, tab_id: id, url: str(4000), recovery_note: str(1000), timeout_ms }, ['operation'])],
-  ['browser_read', 'Read DOM text and guarded element refs from exactly one managed tab/frame. Frames are listed explicitly. Password values excluded. Set include_text:false in snapshot for compact control-only reads. Refs expire on navigation/replacement/60s.', obj({ tab_id: id, operation: { type: 'string', enum: ['snapshot','text'] }, ...target, limit: int(1,100), max_chars: int(100,50000), include_text: { type: 'boolean' }, timeout_ms }, ['tab_id','operation'])],
-  ['browser_act', 'One DOM/page action inside the specified tab, optionally auto-observing DOM changes via observe_after. Choose a guarded ref, unique locator, capture point, or Set-of-Marks mark. Duplicate matches fail. Unknown delivery requires fresh read + reconcile.', obj({ tab_id:id, action:{type:'string',enum:['click','double_click','hover','fill','type','press','check','uncheck','select_option','scroll','drag','click_point','mouse_move','click_mark']}, ...target, to_ref:id, text:{type:'string',maxLength:10000}, key:str(60), option:str(1000), direction:{type:'string',enum:['up','down','left','right']}, pixels:int(1,2000), capture_id:id, x:int(0,1599), y:int(0,1599), mark:int(1,60), observe_after:{type:'string',enum:['none','diff','snapshot']}, settle_ms:int(0,1500), timeout_ms }, ['tab_id','action'])],
-  ['browser_wait', 'Wait for a tab URL, exact text/value/checked state, or target visibility. A timeout is a failed verification, never success. No navigation or input is retried.', obj({tab_id:id, condition:{type:'string',enum:['visible','hidden','text','value','checked','url']}, ...target, equals:{type:['string','boolean'],maxLength:10000}, contains:{type:'boolean'}, timeout_ms}, ['tab_id','condition'])],
-  ['browser_capture', 'Return a bounded PNG of this tab viewport in RAM, with a 10s single-use token. Set annotate:true for numbered Set-of-Marks badges usable with browser_act click_mark. DOM-first; image is opt-in.', obj({tab_id:id,annotate:{type:'boolean'},max_marks:int(1,60),timeout_ms}, ['tab_id'])],
+  ['browser_read', 'Read DOM text/refs or zero-image-token Local Windows OCR (operation=ocr for canvas/PDF/image tabs) from one managed tab. Password values excluded. Set include_text:false in snapshot for compact control-only reads.', obj({ tab_id: id, operation: { type: 'string', enum: ['snapshot','text','ocr'] }, ...target, limit: int(1,100), max_marks: int(1,200), max_chars: int(100,50000), include_text: { type: 'boolean' }, language: str(40), timeout_ms }, ['tab_id','operation'])],
+  ['browser_act', 'One DOM/page/canvas action inside the specified tab, optionally auto-observing DOM changes via observe_after. Choose a guarded ref, unique locator, capture point, Set-of-Marks mark, or click_ocr text.', obj({
+    tab_id: id,
+    action: { type: 'string', enum: ['click','right_click','double_click','hover','fill','clear','type','press','check','uncheck','select_option','scroll','mouse_wheel','drag','click_point','mouse_move','drag_point','click_mark','click_ocr'] },
+    ...target,
+    to_ref: id,
+    text: { type: 'string', maxLength: 10000 },
+    key: str(60),
+    option: str(1000),
+    direction: { type: 'string', enum: ['up','down','left','right'] },
+    pixels: int(1, 2000),
+    delta_x: int(-2000, 2000),
+    delta_y: int(-2000, 2000),
+    button: { type: 'string', enum: ['left','right','middle'] },
+    count: int(1, 3),
+    modifiers: { type: 'array', maxItems: 3, items: { type: 'string', enum: ['Control','Shift','Alt'] } },
+    capture_id: id,
+    x: int(0, 1599),
+    y: int(0, 1599),
+    to_x: int(0, 1599),
+    to_y: int(0, 1599),
+    mark: int(1, 200),
+    exact: { type: 'boolean' },
+    index: int(0, 199),
+    language: str(40),
+    observe_after: { type: 'string', enum: ['none','diff','snapshot'] },
+    settle_ms: int(0, 1500),
+    timeout_ms
+  }, ['tab_id','action'])],
+  ['browser_wait', 'Wait for a tab URL, exact DOM text/value/checked state, canvas/image ocr_text, or target visibility. A timeout is a failed verification, never success.', obj({tab_id:id, condition:{type:'string',enum:['visible','hidden','text','value','checked','url','ocr_text']}, ...target, equals:{type:['string','boolean'],maxLength:10000}, contains:{type:'boolean'}, exact:{type:'boolean'}, language:str(40), timeout_ms}, ['tab_id','condition'])],
+  ['browser_capture', 'Return a bounded PNG of this tab viewport in RAM, with a 10s single-use token. Set annotate:true (optional include_ocr:true for canvas/image labels) for numbered Set-of-Marks badges usable with browser_act click_mark.', obj({tab_id:id,annotate:{type:'boolean'},include_ocr:{type:'boolean'},language:str(40),max_marks:int(1,60),timeout_ms}, ['tab_id'])],
   ['browser_dialog', 'Inspect/accept/dismiss a JavaScript dialog belonging to this tab. No automatic acceptance. Page actions pause at a dialog; resolve it explicitly before continuing.', obj({tab_id:id,operation:{type:'string',enum:['inspect','accept','dismiss']},prompt_text:{type:'string',maxLength:2000}}, ['tab_id','operation'])]
 ];
 export const browserTools = definitions.map(([name,description,inputSchema]) => ({name,description,inputSchema,annotations:{readOnlyHint:['browser_read','browser_wait'].includes(name),destructiveHint:name==='browser_act',openWorldHint:true}}));
@@ -39,19 +66,61 @@ export function validateBrowserCall(name, args) {
     if (choices.length !== 1 || args.locator.name !== undefined && !args.locator.role || args.locator.exact !== undefined && !args.locator.role && !args.locator.text) throw new Error('locator needs exactly one role/test_id/selector/text filter; name applies to role.');
   }
   if (args.ref !== undefined && args.locator !== undefined) throw new Error('Choose ref or locator, not both.');
+  if (name === 'browser_read') {
+    if (args.language !== undefined && args.operation !== 'ocr') throw new Error('language on browser_read applies only to operation=ocr.');
+    if (args.max_marks !== undefined && args.operation !== 'ocr') throw new Error('max_marks on browser_read applies only to operation=ocr.');
+    if (args.include_text !== undefined && args.operation !== 'snapshot') throw new Error('include_text applies only to operation=snapshot.');
+    if (args.operation === 'ocr' && (args.ref !== undefined || args.locator !== undefined)) throw new Error('browser_read ocr reads the tab viewport; omit ref/locator.');
+  }
+  if (name === 'browser_capture') {
+    if (args.include_ocr && !args.annotate) throw new Error('include_ocr requires annotate=true.');
+    if (args.language !== undefined && !args.include_ocr) throw new Error('language on browser_capture requires include_ocr=true.');
+  }
   if (name === 'browser_act') {
-    const point = ['click_point','mouse_move'].includes(args.action);
+    const point = ['click_point','mouse_move','drag_point'].includes(args.action);
+    const isWheelPoint = args.action === 'mouse_wheel' && (args.capture_id !== undefined || args.x !== undefined || args.y !== undefined);
     const isMark = args.action === 'click_mark';
-    if (point) {require('capture_id','x','y'); if(args.ref || args.locator || args.mark !== undefined) throw new Error('Points use a capture token, not a DOM target.');}
-    else if (isMark) {require('capture_id','mark'); if(args.ref || args.locator || args.x !== undefined || args.y !== undefined) throw new Error('click_mark uses capture_id and mark.');}
-    else if (args.capture_id !== undefined || args.x !== undefined || args.y !== undefined || args.mark !== undefined) throw new Error('Point/mark fields require a point or click_mark action.');
-    if (!point && !isMark && args.action !== 'scroll' && !args.ref && !args.locator) throw new Error('A guarded ref or locator is required.');
-    if (['fill','type'].includes(args.action)) require('text'); else if(args.text !== undefined) throw new Error('text requires fill/type.');
-    if (args.action === 'press') require('key'); else if(args.key !== undefined) throw new Error('key requires press.');
-    if (args.action === 'select_option') require('option'); else if(args.option !== undefined) throw new Error('option requires select_option.');
-    if (args.action === 'drag') require('ref','to_ref'); else if(args.to_ref !== undefined) throw new Error('to_ref requires drag.');
-    if (args.action === 'scroll') require('direction'); else if(args.direction !== undefined || args.pixels !== undefined) throw new Error('direction/pixels require scroll.');
-    if (args.key && !/^(?:(?:Control|Ctrl|Shift|Alt|Meta)\+){0,3}(?:[a-zA-Z0-9]|Enter|Tab|Escape|Esc|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Backspace|Delete|Home|End|PageUp|PageDown|Space|F(?:[1-9]|1\d|2[0-4]))$/.test(args.key)) throw new Error('Unsupported page key.');
+    const isOcr = args.action === 'click_ocr';
+    if (point || isWheelPoint) {
+      require('capture_id','x','y');
+      if (args.ref || args.locator || args.mark !== undefined) throw new Error('Points use a capture token, not a DOM target.');
+    } else if (isMark) {
+      require('capture_id','mark');
+      if (args.ref || args.locator || args.x !== undefined || args.y !== undefined) throw new Error('click_mark uses capture_id and mark.');
+    } else if (isOcr) {
+      require('text');
+      if (!args.text.trim()) throw new Error('click_ocr requires non-empty text.');
+      if (args.ref || args.locator || args.x !== undefined || args.y !== undefined || args.mark !== undefined) throw new Error('click_ocr uses text (optional capture_id/exact/index/language), not DOM or coordinate fields.');
+      if (args.capture_id !== undefined && args.language !== undefined) throw new Error('language does not apply when reusing capture_id.');
+    } else if (args.capture_id !== undefined || args.x !== undefined || args.y !== undefined || args.mark !== undefined) {
+      throw new Error('Point/mark fields require a point or click_mark action.');
+    }
+    if (!isOcr && (args.exact !== undefined || args.index !== undefined || args.language !== undefined)) {
+      throw new Error('exact, index and language on browser_act apply only to click_ocr.');
+    }
+    if (args.action === 'drag_point') require('to_x', 'to_y');
+    else if (args.to_x !== undefined || args.to_y !== undefined) throw new Error('to_x/to_y require drag_point.');
+    if (!point && !isMark && !isOcr && !['scroll','mouse_wheel'].includes(args.action) && !args.ref && !args.locator) throw new Error('A guarded ref or locator is required.');
+    if (['fill','type','click_ocr'].includes(args.action)) require('text'); else if (args.text !== undefined) throw new Error('text requires fill, type or click_ocr.');
+    if (args.action === 'press') require('key'); else if (args.key !== undefined) throw new Error('key requires press.');
+    if (args.action === 'select_option') require('option'); else if (args.option !== undefined) throw new Error('option requires select_option.');
+    if (args.action === 'drag') require('ref','to_ref'); else if (args.to_ref !== undefined) throw new Error('to_ref requires drag.');
+    if (args.action === 'scroll') {
+      require('direction');
+      if (args.delta_x !== undefined || args.delta_y !== undefined) throw new Error('delta_x/delta_y require mouse_wheel.');
+    } else if (args.action === 'mouse_wheel') {
+      const hasDir = args.direction !== undefined || args.pixels !== undefined;
+      const hasDelta = args.delta_x !== undefined || args.delta_y !== undefined;
+      if (!hasDir && !hasDelta) throw new Error('mouse_wheel requires direction or delta_x/delta_y.');
+      if (hasDir && hasDelta) throw new Error('Choose direction/pixels or delta_x/delta_y, not both.');
+      if (args.pixels !== undefined && args.direction === undefined) throw new Error('pixels requires direction.');
+    } else if (args.direction !== undefined || args.pixels !== undefined || args.delta_x !== undefined || args.delta_y !== undefined) {
+      throw new Error('Scroll fields require scroll or mouse_wheel.');
+    }
+    if (args.button !== undefined && !['click','click_point','click_mark','click_ocr'].includes(args.action)) throw new Error('button applies to click, click_point, click_mark or click_ocr.');
+    if (args.count !== undefined && !['click','click_point','click_mark','click_ocr'].includes(args.action)) throw new Error('count applies to click, click_point, click_mark or click_ocr.');
+    if (args.modifiers !== undefined && (new Set(args.modifiers).size !== args.modifiers.length || !['click','right_click','double_click','click_point','click_mark','click_ocr'].includes(args.action))) throw new Error('Unique modifiers apply to click gestures.');
+    if (args.key && !/^(?:(?:Control|Ctrl|Shift|Alt|Meta)\+){0,3}(?:[a-zA-Z0-9]|Enter|Tab|Escape|Esc|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Up|Down|Left|Right|Backspace|Delete|Home|End|PageUp|PageDown|Space|Slash|Backslash|Minus|Equal|BracketLeft|BracketRight|Semicolon|Quote|Backquote|Comma|Period|[\/\\\-=\[\];'`,.]|F(?:[1-9]|1\d|2[0-4]))$/.test(args.key)) throw new Error('Unsupported page key.');
     if (args.key) {
       const parts = args.key.split('+');
       const modifiers = parts.slice(0, -1).map(part => part === 'Ctrl' ? 'Control' : part);
@@ -64,8 +133,10 @@ export function validateBrowserCall(name, args) {
     }
   }
   if (name === 'browser_wait') {
-    if(args.condition !== 'url' && !args.ref && !args.locator) throw new Error('This wait needs a target.');
-    if(args.condition === 'url' && (args.ref || args.locator)) throw new Error('URL waits do not take an element target.');
+    if(!['url','ocr_text'].includes(args.condition) && !args.ref && !args.locator) throw new Error('This wait needs a target.');
+    if(['url','ocr_text'].includes(args.condition) && (args.ref || args.locator)) throw new Error('URL and ocr_text waits do not take an element target.');
+    if(args.exact !== undefined && args.condition !== 'ocr_text') throw new Error('exact on browser_wait applies only to condition=ocr_text.');
+    if(args.language !== undefined && args.condition !== 'ocr_text') throw new Error('language on browser_wait applies only to ocr_text.');
     if(!['visible','hidden'].includes(args.condition)) require('equals');
     if(args.condition === 'checked' ? typeof args.equals !== 'boolean' : args.equals !== undefined && typeof args.equals !== 'string') throw new Error('equals has the wrong type.');
   }

@@ -159,17 +159,29 @@ export function annotatePng(pngBuffer, marks) {
     fillRect(rx + rw - t, ry, t, rh, r, g, b);
   };
 
-  const drawBadge = (bx, by, label) => {
-    const scale = 2;
-    const digitW = 5 * scale;
-    const digitH = 7 * scale;
-    const gap = 2;
-    const padX = 4;
-    const padY = 2;
-    const bw = padX * 2 + label.length * digitW + Math.max(0, label.length - 1) * gap;
-    const bh = padY * 2 + digitH;
-    const clampedX = Math.max(1, Math.min(width - bw - 1, bx));
+  const badgeDims = label => {
+    const scale = 2, digitW = 5 * scale, digitH = 7 * scale, gap = 2, padX = 4, padY = 2;
+    return {
+      bw: padX * 2 + label.length * digitW + Math.max(0, label.length - 1) * gap,
+      bh: padY * 2 + digitH,
+      scale, digitW, gap, padX, padY
+    };
+  };
+
+  const placedBadges = [];
+  const overlapsBadge = (x, y, w, h) => placedBadges.some(p => x < p.x + p.w + 1 && x + w + 1 > p.x && y < p.y + p.h + 1 && y + h + 1 > p.y);
+
+  const drawBadge = (bx, by, rw, label) => {
+    const { bw, bh, scale, digitW, gap, padX, padY } = badgeDims(label);
+    let clampedX = Math.max(1, Math.min(width - bw - 1, bx));
     const clampedY = Math.max(1, Math.min(height - bh - 1, by));
+    if (overlapsBadge(clampedX, clampedY, bw, bh) && rw > bw + 4) {
+      for (let shift = bw + 3; shift <= rw - bw; shift += Math.max(8, Math.floor(bw * 0.8))) {
+        const candidateX = Math.max(1, Math.min(width - bw - 1, bx + shift));
+        if (!overlapsBadge(candidateX, clampedY, bw, bh)) { clampedX = candidateX; break; }
+      }
+    }
+    placedBadges.push({ x: clampedX, y: clampedY, w: bw, h: bh });
 
     // Badge fill (#085CA7) + crisp light rim (#F7FCFF)
     fillRect(clampedX, clampedY, bw, bh, 8, 92, 167);
@@ -190,6 +202,7 @@ export function annotatePng(pngBuffer, marks) {
     }
   };
 
+  const prepared = [];
   for (const item of marks) {
     const b = item.bounds;
     if (!b || b.width < 4 || b.height < 4) continue;
@@ -197,11 +210,15 @@ export function annotatePng(pngBuffer, marks) {
     const ry = Math.max(0, Math.min(height - 4, Math.round(b.y)));
     const rw = Math.max(4, Math.min(width - rx, Math.round(b.width)));
     const rh = Math.max(4, Math.min(height - ry, Math.round(b.height)));
-    // #31A8FF 2px outline
+    // Pass 1: #31A8FF 2px outline
     drawOutline(rx, ry, rw, rh, 2, 49, 168, 255);
-    const label = String(item.mark);
-    const badgeTop = ry >= 20 ? ry - 19 : ry + 1;
-    drawBadge(rx, badgeTop, label);
+    prepared.push({ rx, ry, rw, label: String(item.mark) });
+  }
+
+  // Pass 2: crisp badges on top of outlines with horizontal collision nudging
+  for (const p of prepared) {
+    const badgeTop = p.ry >= 20 ? p.ry - 19 : p.ry + 1;
+    drawBadge(p.rx, badgeTop, p.rw, p.label);
   }
 
   return encodePng(img);

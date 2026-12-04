@@ -14,7 +14,7 @@ export class BridgeError extends Error {
 
 /** One helper, one request at a time. No desktop data or stderr is written to disk. */
 export class NativeBridge extends EventEmitter {
-  constructor({ command = executable, args = [], timeoutMs = 12000 } = {}) {
+  constructor({ command = executable, args = [], timeoutMs = 15000 } = {}) {
     super();
     this.command = command;
     this.args = args;
@@ -100,7 +100,8 @@ export class NativeBridge extends EventEmitter {
     return new Promise((resolve, reject) => {
       const id = ++this.sequence;
       const mutating = ['act', 'system', 'batch', 'read'].includes(method);
-      const timer = setTimeout(() => this.#reset(new BridgeError('HELPER_TIMEOUT', 'Windows accessibility timed out. The helper was restarted; list windows again. Do not repeat input until its effect is checked.', { delivery: mutating ? 'unknown' : 'not_sent' })), this.timeoutMs);
+      const effectiveTimeout = typeof params?.timeout_ms === 'number' ? Math.max(this.timeoutMs, params.timeout_ms + 4000) : this.timeoutMs;
+      const timer = setTimeout(() => this.#reset(new BridgeError('HELPER_TIMEOUT', 'Windows accessibility timed out. The helper was restarted; list windows again. Do not repeat input until its effect is checked.', { delivery: mutating ? 'unknown' : 'not_sent' })), effectiveTimeout);
       const onAbort = () => this.#reset(new BridgeError('CANCELLED', 'Operation interrupted. List windows and inspect the current state before retrying.', { delivery: mutating ? 'unknown' : 'not_sent' }));
       const cleanup = () => {
         clearTimeout(timer);

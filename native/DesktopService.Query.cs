@@ -7,7 +7,7 @@ namespace AgyComputerUse;
 
 internal sealed partial class DesktopService
 {
-    private object Query(JsonElement args)
+    internal object Query(JsonElement args)
     {
         var operation = args.Text("operation") ?? "get";
         if (operation == "focused")
@@ -27,6 +27,7 @@ internal sealed partial class DesktopService
         }
         if (operation == "surface_wait") return WaitSurface(args);
         if (operation == "text_wait") return WaitText(args);
+        if (operation == "ocr_wait") return WaitOcrText(args);
         if (operation == "time_wait") { var clock = Stopwatch.StartNew(); ControlPresentation.Delay(args.Number("timeout_ms", 1000, 0, 10000)); return new { verification = "passed", elapsed_ms = clock.ElapsedMilliseconds }; }
         if (operation == "notification_wait") return WaitNotification(args);
         if (operation == "watch") return CreateWatch(args);
@@ -105,7 +106,7 @@ internal sealed partial class DesktopService
         if (element.TryGetCurrentPattern(RangeValuePattern.Pattern, out var range)) return ((RangeValuePattern)range).IsReadOnly;
         throw new DesktopError("ACTION_UNSUPPORTED", "Control exposes no readable editability pattern.");
     }
-    private static bool IsActionable(ElementEntry entry, string action)
+    private bool IsActionable(ElementEntry entry, string action)
     {
         var element = entry.Element; var current = element.Current; var rect = current.BoundingRectangle;
         if (!current.IsEnabled || current.IsOffscreen || current.IsPassword || rect.IsEmpty || rect.Width <= 0 || rect.Height <= 0) return false;
@@ -113,7 +114,7 @@ internal sealed partial class DesktopService
         if (action == "type_text") return Native.ForegroundOwns(entry.Window.Handle) && AutomationElement.FocusedElement is AutomationElement focused && RuntimeId(focused) == entry.RuntimeId && NativeBoolean(element, 30009) == true && FilterState(element, "readonly") == false;
         if (element.TryGetCurrentPattern(InvokePattern.Pattern, out _)) return true;
         if (NativeProperty(element, 30100) is not string primary || string.IsNullOrWhiteSpace(primary)) return false;
-        try { var point = ElementPoint(entry, false); return RuntimeId(AutomationElement.FromPoint(new System.Windows.Point(point.X, point.Y))) == entry.RuntimeId; }
+        try { var point = ElementPoint(entry, false, mintBlockerRefs: false); return RuntimeId(AutomationElement.FromPoint(new System.Windows.Point(point.X, point.Y))) == entry.RuntimeId; }
         catch (DesktopError) { return false; }
     }
     private static string ReadValue(ElementEntry entry) => ReadElementValue(entry.Element);
@@ -214,39 +215,52 @@ internal sealed partial class DesktopService
         var timer = Stopwatch.StartNew();
         var results = new List<object>();
         var index = 0;
-        foreach (var command in commands.EnumerateArray())
+        IDisposable? batchPresentation = null;
+        try
         {
-            if (timer.ElapsedMilliseconds >= timeout) break;
-            var parameters = JsonNode.Parse(command.GetProperty("params").GetRawText())!.AsObject();
-            var method = command.Text("method")!;
-            if (method == "read")
+            foreach (var command in commands.EnumerateArray())
             {
-                var remaining = timeout - (int)timer.ElapsedMilliseconds;
-                if (remaining < 200) break;
-                parameters["budget_ms"] = Math.Min(parameters["budget_ms"]?.GetValue<int>() ?? 5000, remaining);
+                if (timer.ElapsedMilliseconds >= timeout) break;
+                var rawParams = command.GetProperty("params");
+                var parameters = JsonNode.Parse(rawParams.GetRawText())!.AsObject();
+                var method = command.Text("method")!;
+                if (batchPresentation == null && (IsControlMutation(method, rawParams) || method == "read" && rawParams.Text("operation") == "collect"))
+                {
+                    batchPresentation = ControlPresentation.Begin();
+                }
+                if (method == "read")
+                {
+                    var remaining = timeout - (int)timer.ElapsedMilliseconds;
+                    if (remaining < 200) break;
+                    parameters["budget_ms"] = Math.Min(parameters["budget_ms"]?.GetValue<int>() ?? 5000, remaining);
+                }
+                if (method is "act" or "query") parameters["timeout_ms"] = Math.Min(parameters["timeout_ms"]?.GetValue<int>() ?? (method == "act" ? 1800 : 3000), Math.Max(0, timeout - (int)timer.ElapsedMilliseconds));
+                try
+                {
+                    var data = Dispatch(method, JsonSerializer.SerializeToElement(parameters));
+                    var json = JsonSerializer.SerializeToElement(data, Program.Json);
+                    var failed = json.TryGetProperty("verification", out var verification) && verification.GetString() == "failed";
+                    results.Add(new { index, ok = !failed, data });
+                    index++;
+                    if (failed && stop) break;
+                }
+                catch (DesktopError error)
+                {
+                    results.Add(new { index, ok = false, error = new { code = error.Code, message = error.Message, retry = "observe_first" } });
+                    index++;
+                    if (stop) break;
+                }
+                catch
+                {
+                    results.Add(new { index, ok = false, error = new { code = "DESKTOP_ERROR", message = "Command outcome is unknown. Observe before retrying.", retry = "observe_first" } });
+                    index++;
+                    break;
+                }
             }
-            if (method is "act" or "query") parameters["timeout_ms"] = Math.Min(parameters["timeout_ms"]?.GetValue<int>() ?? (method == "act" ? 1800 : 3000), Math.Max(0, timeout - (int)timer.ElapsedMilliseconds));
-            try
-            {
-                var data = Dispatch(method, JsonSerializer.SerializeToElement(parameters));
-                var json = JsonSerializer.SerializeToElement(data, Program.Json);
-                var failed = json.TryGetProperty("verification", out var verification) && verification.GetString() == "failed";
-                results.Add(new { index, ok = !failed, data });
-                index++;
-                if (failed && stop) break;
-            }
-            catch (DesktopError error)
-            {
-                results.Add(new { index, ok = false, error = new { code = error.Code, message = error.Message, retry = "observe_first" } });
-                index++;
-                if (stop) break;
-            }
-            catch
-            {
-                results.Add(new { index, ok = false, error = new { code = "DESKTOP_ERROR", message = "Command outcome is unknown. Observe before retrying.", retry = "observe_first" } });
-                index++;
-                break;
-            }
+        }
+        finally
+        {
+            batchPresentation?.Dispose();
         }
         return new { results, completed = index, not_started = commands.GetArrayLength() - index, elapsed_ms = timer.ElapsedMilliseconds, atomic = false };
     }

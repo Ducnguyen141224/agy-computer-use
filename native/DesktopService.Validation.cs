@@ -13,6 +13,8 @@ internal sealed partial class DesktopService
         {
             if (args.TryGetProperty("window_id", out _) == args.TryGetProperty("display_id", out _) || args.TryGetProperty("display_id", out _) && args.TryGetProperty("mode", out _)) throw new DesktopError("INVALID_ARGUMENT", "Capture needs exactly one window_id or display_id; display capture does not take mode.");
             if (args.Flag("annotate") && args.TryGetProperty("display_id", out _)) throw new DesktopError("INVALID_ARGUMENT", "Annotated Set-of-Marks capture requires window_id.");
+            if (args.Flag("include_ocr") && !args.Flag("annotate")) throw new DesktopError("INVALID_ARGUMENT", "include_ocr requires annotate=true.");
+            if (args.TryGetProperty("language", out _) && !args.Flag("include_ocr")) throw new DesktopError("INVALID_ARGUMENT", "language on capture requires include_ocr=true.");
             _ = args.Number("max_marks", 40, 1, 60);
         }
         void Require(params string[] fields) { foreach (var field in fields) if (!args.TryGetProperty(field, out _)) throw new DesktopError("INVALID_ARGUMENT", $"{field} is required for this operation."); }
@@ -20,20 +22,55 @@ internal sealed partial class DesktopService
         if (method == "read")
         {
             var operation = args.Text("operation");
-            if (operation == "snapshot" && ((args.Text("window_id") == null && args.Text("root_ref") == null) || new[] { "reader_id", "direction", "max_pages", "pause_ms" }.Any(key => args.TryGetProperty(key, out _)))) throw new DesktopError("INVALID_ARGUMENT", "snapshot needs window_id or root_ref and no collection fields.");
-            if (operation == "collect" && ((args.Text("root_ref") != null) == (args.Text("reader_id") != null) || args.Text("window_id") != null || args.Text("reader_id") != null && args.Text("direction") != null)) throw new DesktopError("INVALID_ARGUMENT", "collect needs exactly one root_ref or reader_id; continuation direction is fixed.");
+            if (operation is not ("snapshot" or "collect" or "ocr")) throw new DesktopError("INVALID_ARGUMENT", "Unsupported read operation.");
+            var ocrFields = new[] { "mode", "language", "granularity", "max_marks", "region" };
+            var collectFields = new[] { "reader_id", "direction", "max_pages", "pause_ms" };
+            if (operation == "snapshot" && ((args.Text("window_id") == null && args.Text("root_ref") == null) || collectFields.Concat(ocrFields).Any(key => args.TryGetProperty(key, out _))))
+                throw new DesktopError("INVALID_ARGUMENT", "snapshot needs window_id or root_ref and no collection/OCR fields.");
+            if (operation == "collect" && ((args.Text("root_ref") != null) == (args.Text("reader_id") != null) || args.Text("window_id") != null || args.Text("reader_id") != null && args.Text("direction") != null || ocrFields.Any(key => args.TryGetProperty(key, out _))))
+                throw new DesktopError("INVALID_ARGUMENT", "collect needs exactly one root_ref or reader_id; continuation direction is fixed.");
+            if (operation == "ocr")
+            {
+                if (args.Text("window_id") == null && args.Text("root_ref") == null) throw new DesktopError("INVALID_ARGUMENT", "ocr needs window_id or root_ref.");
+                if (collectFields.Any(key => args.TryGetProperty(key, out _))) throw new DesktopError("INVALID_ARGUMENT", "Collection fields do not apply to ocr.");
+                if (args.TryGetProperty("root_ref", out _) && args.TryGetProperty("region", out _)) throw new DesktopError("INVALID_ARGUMENT", "Choose root_ref or region for ocr, not both.");
+                if (args.Text("mode") is string ocrMode && ocrMode is not ("window" or "screen")) throw new DesktopError("INVALID_ARGUMENT", "Unsupported ocr mode.");
+                if (args.Text("granularity") is string gran && gran is not ("line" or "word")) throw new DesktopError("INVALID_ARGUMENT", "Unsupported ocr granularity.");
+                _ = args.Number("max_marks", 120, 1, 200);
+            }
         }
         if (method == "act")
         {
             var action = args.Text("action") ?? "";
-            if (!new[] { "click", "right_click", "double_click", "triple_click", "hover", "drag", "set_value", "clear", "check", "uncheck", "toggle", "select", "expand", "collapse", "scroll", "scroll_into_view", "focus", "focus_window", "type_text", "press_key", "click_point", "mouse_move", "mouse_wheel", "drag_point", "click_mark" }.Contains(action)) throw new DesktopError("INVALID_ARGUMENT", "Unsupported action.");
+            if (!new[] { "click", "right_click", "double_click", "triple_click", "hover", "drag", "set_value", "clear", "check", "uncheck", "toggle", "select", "expand", "collapse", "scroll", "scroll_into_view", "focus", "focus_window", "type_text", "press_key", "click_point", "mouse_move", "mouse_wheel", "drag_point", "click_mark", "click_ocr" }.Contains(action)) throw new DesktopError("INVALID_ARGUMENT", "Unsupported action.");
             var point = new[] { "click_point", "mouse_move", "mouse_wheel", "drag_point" }.Contains(action);
             _ = Native.ValidatePointerModifiers(args);
-            if (args.TryGetProperty("modifiers", out _) && action is not ("click" or "right_click" or "double_click" or "triple_click" or "click_point" or "mouse_wheel" or "drag" or "drag_point" or "click_mark")) throw new DesktopError("INVALID_ARGUMENT", "Modifiers apply to click, wheel or drag gestures.");
-            Require(point || action is "focus_window" or "click_mark" ? "window_id" : "ref");
+            if (args.TryGetProperty("modifiers", out _) && action is not ("click" or "right_click" or "double_click" or "triple_click" or "click_point" or "mouse_wheel" or "drag" or "drag_point" or "click_mark" or "click_ocr")) throw new DesktopError("INVALID_ARGUMENT", "Modifiers apply to click, wheel or drag gestures.");
+            if (action is "type_text" or "press_key")
+            {
+                if (!args.TryGetProperty("ref", out _) && !args.TryGetProperty("window_id", out _))
+                    throw new DesktopError("INVALID_ARGUMENT", $"{action} requires ref or window_id.");
+            }
+            else
+            {
+                Require(point || action is "focus_window" or "click_mark" or "click_ocr" ? "window_id" : "ref");
+            }
             if (point) { Require("capture_id", "x", "y"); _ = args.Number("x", 0, 0, 1599); _ = args.Number("y", 0, 0, 1599); }
-            if (action == "click_mark") { Require("capture_id", "mark"); _ = args.Number("mark", 1, 1, 60); }
+            if (action == "click_mark") { Require("capture_id", "mark"); _ = args.Number("mark", 1, 1, 200); }
             else if (args.TryGetProperty("mark", out _)) throw new DesktopError("INVALID_ARGUMENT", "mark applies to click_mark only.");
+            if (action == "click_ocr")
+            {
+                Require("text");
+                if (string.IsNullOrWhiteSpace(args.Text("text", 10000))) throw new DesktopError("INVALID_ARGUMENT", "click_ocr requires non-empty text.");
+                if (new[] { "ref", "x", "y", "mark" }.Any(k => args.TryGetProperty(k, out _))) throw new DesktopError("INVALID_ARGUMENT", "click_ocr uses window_id and text (optional capture_id/index/exact/region/language).");
+                if (args.TryGetProperty("capture_id", out _) && (args.TryGetProperty("region", out _) || args.TryGetProperty("language", out _)))
+                    throw new DesktopError("INVALID_ARGUMENT", "region and language do not apply when reusing an OCR capture_id.");
+                _ = args.Number("index", 0, 0, 199);
+            }
+            else if (new[] { "exact", "index", "language", "region" }.Any(k => args.TryGetProperty(k, out _)))
+            {
+                throw new DesktopError("INVALID_ARGUMENT", "exact, index, language and region on desktop_act apply only to click_ocr.");
+            }
             if (args.Text("observe_after") is string observeAfter && observeAfter is not ("none" or "diff" or "snapshot")) throw new DesktopError("INVALID_ARGUMENT", "Unsupported observe_after mode.");
             _ = args.Number("settle_ms", 120, 0, 1500);
             if (action is "drag" or "drag_point")
@@ -79,7 +116,7 @@ internal sealed partial class DesktopService
         if (method == "query")
         {
             var operation = args.Text("operation") ?? "get";
-            if (!new[] { "get", "is", "wait", "focused", "window_wait", "surface_wait", "notification_wait", "text_wait", "time_wait", "watch", "wait_event" }.Contains(operation)) throw new DesktopError("INVALID_ARGUMENT", "Unsupported query operation.");
+            if (!new[] { "get", "is", "wait", "focused", "window_wait", "surface_wait", "notification_wait", "text_wait", "ocr_wait", "time_wait", "watch", "wait_event" }.Contains(operation)) throw new DesktopError("INVALID_ARGUMENT", "Unsupported query operation.");
             if (operation == "notification_wait") _ = args.Number("limit", 30, 1, 80);
             if (operation == "notification_wait" && args.Flag("new_only") && !args.Flag("present", true)) throw new DesktopError("INVALID_ARGUMENT", "new_only waits for an arrival; omit present=false.");
             if (operation == "focused") Require("window_id");
@@ -95,11 +132,17 @@ internal sealed partial class DesktopService
             if (operation == "wait_event") Require("token");
             if (operation == "window_wait") Require("query");
             if (operation == "surface_wait") Require("surface");
-            if (operation == "text_wait")
+            if (operation is "text_wait" or "ocr_wait")
             {
                 Require("text");
-                if (!args.TryGetProperty("window_id", out _) && !args.TryGetProperty("root_ref", out _)) throw new DesktopError("INVALID_ARGUMENT", "text_wait needs window_id or root_ref.");
+                if (!args.TryGetProperty("window_id", out _) && !args.TryGetProperty("root_ref", out _)) throw new DesktopError("INVALID_ARGUMENT", $"{operation} needs window_id or root_ref.");
                 if (args.TryGetProperty("count", out _) && args.TryGetProperty("present", out _)) throw new DesktopError("INVALID_ARGUMENT", "Use count or present, not both.");
+                if (args.TryGetProperty("root_ref", out _) && args.TryGetProperty("region", out _)) throw new DesktopError("INVALID_ARGUMENT", "Choose root_ref or region, not both.");
+                if (args.Text("source") is string src && src is not ("uia" or "ocr" or "auto")) throw new DesktopError("INVALID_ARGUMENT", "Unsupported text_wait source.");
+            }
+            else if (new[] { "source", "language", "region" }.Any(k => args.TryGetProperty(k, out _)))
+            {
+                throw new DesktopError("INVALID_ARGUMENT", "source, language and region on query apply only to text_wait or ocr_wait.");
             }
             _ = args.Number("timeout_ms", 3000, 0, 10000); _ = args.Number("limit", 1000, 1, 12000);
             if (args.Text("predicate") is string predicate && predicate is not ("equals" or "not_equals" or "contains")) throw new DesktopError("INVALID_ARGUMENT", "Unsupported predicate.");
@@ -107,8 +150,12 @@ internal sealed partial class DesktopService
         if (method == "system")
         {
             var operation = args.Text("operation") ?? "status";
-            if (!new[] { "status", "permissions", "version", "list_displays", "list_apps", "launch", "clipboard_get", "clipboard_set", "clipboard_clear", "clipboard_save", "clipboard_restore", "list_surfaces", "open_surface", "close_surface", "list_notifications", "dismiss_notification", "dismiss_all_notifications", "notification_action", "window_info", "focus_window", "move", "resize", "minimize", "maximize", "restore", "close_window", "close_app", "cursor_config", "cursor_status", "cursor_remove", "control_status", "control_stop", "control_resume", "control_start", "control_end" }.Contains(operation)) throw new DesktopError("INVALID_ARGUMENT", "Unsupported system operation.");
-            if (new[] { "window_info", "focus_window", "move", "resize", "minimize", "maximize", "restore", "close_window", "close_app", "close_surface" }.Contains(operation)) Require("window_id");
+            if (!new[] { "status", "permissions", "version", "list_displays", "list_apps", "launch", "clipboard_get", "clipboard_set", "clipboard_clear", "clipboard_save", "clipboard_restore", "list_surfaces", "open_surface", "close_surface", "list_notifications", "dismiss_notification", "dismiss_all_notifications", "notification_action", "window_info", "focus_window", "move", "resize", "minimize", "maximize", "restore", "snap_left", "snap_right", "center_window", "set_topmost", "close_window", "close_app", "cursor_config", "cursor_status", "cursor_remove", "control_status", "control_stop", "control_resume", "control_start", "control_end" }.Contains(operation)) throw new DesktopError("INVALID_ARGUMENT", "Unsupported system operation.");
+            if (new[] { "window_info", "focus_window", "move", "resize", "minimize", "maximize", "restore", "snap_left", "snap_right", "center_window", "set_topmost", "close_window", "close_app", "close_surface" }.Contains(operation)) Require("window_id");
+            if (operation == "set_topmost") Require("topmost");
+            else if (args.TryGetProperty("topmost", out _)) throw new DesktopError("INVALID_ARGUMENT", "topmost applies only to set_topmost.");
+            if (args.TryGetProperty("display_id", out _) && operation is not ("snap_left" or "snap_right" or "center_window"))
+                throw new DesktopError("INVALID_ARGUMENT", "display_id on system applies only to snap_left, snap_right or center_window.");
             if (operation == "launch") { Require("app"); _ = args.Text("app", 2048); }
             if (operation == "launch")
             {

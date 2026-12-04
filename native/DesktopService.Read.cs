@@ -96,12 +96,105 @@ internal sealed partial class DesktopService
         return new(lines.ToArray(), complete, nodes);
     }
 
-    private object ReadText(JsonElement args)
+    internal object ReadText(JsonElement args)
     {
         var operation = args.Text("operation") ?? "snapshot";
         var maxChars = args.Number("max_chars", 16000, 100, 50000);
         var budget = args.Number("budget_ms", 5000, 200, 8000);
         var clock = Stopwatch.StartNew();
+        if (operation == "ocr")
+        {
+            var rootEntry = args.Text("root_ref") is string ocrRootRef ? Resolve(ocrRootRef) : null;
+            var window = GetWindow(args.Text("window_id") ?? rootEntry?.Window.Id);
+            if (rootEntry != null && rootEntry.Window.Id != window.Id) throw new DesktopError("INVALID_ARGUMENT", "root_ref belongs to another window.");
+            var mode = args.Text("mode") ?? "window";
+            var granularity = args.Text("granularity") ?? "line";
+            if (granularity is not ("line" or "word")) throw new DesktopError("INVALID_ARGUMENT", "granularity must be line or word.");
+            var maxMarks = args.Number("max_marks", 120, 1, 200);
+            var (crop, visible, winRect) = CaptureWindowRegionInRam(window, mode, rootEntry, args);
+            LocalOcr.OcrScanResult scan;
+            try
+            {
+                scan = LocalOcr.RecognizeBitmap(crop, visible, args.Text("language", 40), budget);
+            }
+            finally { crop.Dispose(); }
+
+            if (!Native.GetWindowRect(window.Handle, out var afterRect) || !SameRect(winRect, afterRect))
+                throw new DesktopError("WINDOW_CHANGED", "Window geometry changed during OCR read. Read again.");
+
+            var marksEntries = new List<MarkEntry>();
+            var publicMarks = new List<object>();
+            bool truncatedMarks = false;
+            if (granularity == "word")
+            {
+                for (int i = 0; i < scan.Words.Length; i++)
+                {
+                    if (marksEntries.Count >= maxMarks) { truncatedMarks = true; break; }
+                    var w = scan.Words[i];
+                    var m = marksEntries.Count + 1;
+                    marksEntries.Add(new(m, w.ScreenX, w.ScreenY, w.ScreenBounds, "", "ocr_word", w.Text));
+                    publicMarks.Add(new
+                    {
+                        mark = m,
+                        text = w.Text,
+                        bounds = new { x = w.ScreenBounds.Left - winRect.Left, y = w.ScreenBounds.Top - winRect.Top, width = w.ScreenBounds.Width, height = w.ScreenBounds.Height }
+                    });
+                }
+            }
+            else
+            {
+                for (int i = 0; i < scan.Phrases.Length; i++)
+                {
+                    if (marksEntries.Count >= maxMarks) { truncatedMarks = true; break; }
+                    var p = scan.Phrases[i];
+                    var m = marksEntries.Count + 1;
+                    marksEntries.Add(new(m, p.ScreenX, p.ScreenY, p.ScreenBounds, "", "ocr_text", p.Text));
+                    publicMarks.Add(new
+                    {
+                        mark = m,
+                        text = p.Text,
+                        bounds = new { x = p.ScreenBounds.Left - winRect.Left, y = p.ScreenBounds.Top - winRect.Top, width = p.ScreenBounds.Width, height = p.ScreenBounds.Height }
+                    });
+                }
+            }
+
+            var capScale = Math.Min(1.0, 1600.0 / Math.Max(visible.Width, visible.Height));
+            var capW = Math.Max(1, (int)Math.Round(visible.Width * capScale));
+            var capH = Math.Max(1, (int)Math.Round(visible.Height * capScale));
+            var capId = $"c-{epoch}-{++sequence}";
+            var capRect = new Native.Rect { Left = visible.Left, Top = visible.Top, Right = visible.Right, Bottom = visible.Bottom };
+            captures[capId] = new(window, capRect, capW, capH, DateTime.UtcNow, Marks: marksEntries, OcrScan: scan);
+            windowGeometry[capId] = winRect;
+
+            var rawText = scan.Text;
+            var truncatedText = rawText.Length > maxChars;
+            var boundedText = truncatedText ? rawText[..SafeTextLength(rawText, maxChars)] : rawText;
+
+            return new
+            {
+                text = boundedText,
+                complete = !truncatedText && !truncatedMarks,
+                source = "windows_ocr",
+                mode,
+                window_id = window.Id,
+                capture_id = capId,
+                expires_in_ms = 10000,
+                language = scan.Language,
+                available_languages = scan.AvailableLanguages,
+                scale = Math.Round(scan.Scale, 2),
+                source_region = new { x = visible.Left - winRect.Left, y = visible.Top - winRect.Top, width = visible.Width, height = visible.Height },
+                capture_size = new { width = capW, height = capH },
+                line_count = scan.RowCount,
+                word_count = scan.Words.Length,
+                marks = publicMarks.ToArray(),
+                image_count = 0,
+                ocr_ms = scan.ElapsedMs,
+                elapsed_ms = clock.ElapsedMilliseconds,
+                scope = mode == "window"
+                    ? "local Windows.Media.Ocr on RAM window capture (zero image tokens; pass capture_id to click_mark or click_ocr)"
+                    : "local Windows.Media.Ocr on visible screen pixels (zero image tokens; pass capture_id to click_mark or click_ocr)"
+            };
+        }
         if (operation == "snapshot")
         {
             var entry = args.Text("root_ref") is string rootRef ? Resolve(rootRef) : null;
@@ -155,6 +248,11 @@ internal sealed partial class DesktopService
                 // Move 65% of a viewport to keep overlap without hundreds of tiny scroll/read cycles.
                 var view = scrolling.Current.VerticalViewSize;
                 ControlPresentation.Check();
+                ControlPresentation.SetActionCaption(PresentationTheme.ActionCaption(reader.Direction == "up" ? "đang cuộn đọc lên" : "đang cuộn đọc xuống", entry.Name));
+                var rBounds = entry.Element.Current.BoundingRectangle;
+                if (!rBounds.IsEmpty && rBounds.Width > 0 && rBounds.Height > 0)
+                    ControlPresentation.FlashHighlight(System.Drawing.Rectangle.FromLTRB((int)rBounds.Left, (int)rBounds.Top, (int)rBounds.Right, (int)rBounds.Bottom));
+                ControlPresentation.TriggerCue(reader.Direction == "up" ? PointerCue.ScrollUp : PointerCue.ScrollDown);
                 if (before >= 0 && view > 0 && view < 100)
                 {
                     var step = 65 * view / (100 - view);

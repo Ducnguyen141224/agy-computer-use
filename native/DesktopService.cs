@@ -21,7 +21,7 @@ internal sealed partial class DesktopService : IDisposable
     private sealed record WindowEntry(string Id, IntPtr Handle, int Pid, long Started);
     private sealed record ElementEntry(string Ref, WindowEntry Window, AutomationElement Element, string RuntimeId, int ElementPid, long ElementStarted, int Type, string Name, string AutomationId, string Ancestry, DateTime Expires);
     private sealed record Observation(string WindowId, string Scope, bool Complete, List<UiItem> Items, DateTime Created);
-    private sealed record CaptureEntry(WindowEntry? Window, Native.Rect Rect, int ImageWidth, int ImageHeight, DateTime Created, string? DisplayId = null, Dictionary<string, Native.Rect>? WindowBounds = null, List<MarkEntry>? Marks = null);
+    private sealed record CaptureEntry(WindowEntry? Window, Native.Rect Rect, int ImageWidth, int ImageHeight, DateTime Created, string? DisplayId = null, Dictionary<string, Native.Rect>? WindowBounds = null, List<MarkEntry>? Marks = null, LocalOcr.OcrScanResult? OcrScan = null);
     private sealed record ItemBounds(int X, int Y, int Width, int Height);
     private sealed record UiItem(string Ref, string Role, string Name, string? Context, string? Value, bool? Enabled, bool? Offscreen, bool? Password, bool? Checked, bool? Selected, string? Expanded, bool? More, ItemBounds? Bounds);
 
@@ -30,12 +30,15 @@ internal sealed partial class DesktopService : IDisposable
         if (workflowLease != null && DateTime.UtcNow >= workflowLeaseDeadline) { ReleaseWorkflowLease(); throw new DesktopError("WORKFLOW_EXPIRED", "Workflow lease expired. Inspect UI; no action was retried."); }
         if (method == "lease") return WorkflowLease(args);
         if (method == "presentation") return PresentationLease(args);
+        if (method == "ocr") return InternalBrowserOcr(args);
         Prune();
         ValidateCommand(method, args);
         using var input = IsControlMutation(method, args) || method == "read" && args.Text("operation") == "collect" ? new InputLease() : null;
         var metadata = method == "system" && args.Text("operation") is "status" or "permissions" or "version" or "control_status" or "control_stop" or "control_resume" or "control_end";
-        if (!metadata) EnsureDesktop();
-        using var activity = method != "batch" && (IsControlMutation(method, args) || method == "read" && args.Text("operation") == "collect") ? ControlPresentation.Begin() : null;
+        if (!metadata) { EnsureDesktop(); ControlPresentation.TouchArmed(); }
+        var wantsOverlay = method != "batch" && (IsControlMutation(method, args) || method == "read" && args.Text("operation") == "collect");
+        if (wantsOverlay) EnsureWorkflowPresentation();
+        using var activity = wantsOverlay ? ControlPresentation.Begin() : null;
         return method switch
         {
             "windows" => ListWindows(args),
@@ -77,7 +80,7 @@ internal sealed partial class DesktopService : IDisposable
                 Native.GetWindowThreadProcessId(handle, out var pid);
                 using var process = Process.GetProcessById((int)pid);
                 var app = process.ProcessName;
-                if (!title.Contains(query, StringComparison.OrdinalIgnoreCase) && !app.Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
+                if (query.Length > 0 && !MatchesLoose(title, query) && !MatchesLoose(app, query)) return true;
                 var start = process.StartTime.ToUniversalTime().Ticks;
                 var id = $"w-{pid}-{start:x}-{handle.ToInt64():x}";
                 var entry = new WindowEntry(id, handle, (int)pid, start);
@@ -103,15 +106,152 @@ internal sealed partial class DesktopService : IDisposable
         return entry;
     }
 
-    private ElementEntry Resolve(string? reference, bool checkName = true)
+    private ElementEntry Resolve(string? reference, bool checkName = true, string deliveryOnStale = "not_sent")
     {
-        if (reference == null || !references.TryGetValue(reference, out var entry) || entry.Expires < DateTime.UtcNow)
-            throw new DesktopError("STALE_REF", "Ref is missing or expired. Observe again.");
+        if (reference == null || !references.TryGetValue(reference, out var entry))
+            throw new DesktopError("STALE_REF", "Ref is missing or expired. Observe again.", new { delivery = deliveryOnStale });
+        if (entry.Expires < DateTime.UtcNow)
+            throw new DesktopError("STALE_REF", "Ref is missing or expired. Observe again.", BuildStaleRefDetails(entry, "expired", deliveryOnStale));
         GetWindow(entry.Window.Id);
-        var current = entry.Element.Current;
-        if (current.ProcessId != entry.ElementPid || ProcessStarted(entry.ElementPid) != entry.ElementStarted || RuntimeId(entry.Element) != entry.RuntimeId || current.ControlType.Id != entry.Type || current.AutomationId != entry.AutomationId || Ancestry(entry.Element, entry.Window) != entry.Ancestry || (checkName && current.Name != entry.Name))
-            throw new DesktopError("STALE_REF", "Element identity changed. Observe again.");
+        int currentPid, currentType;
+        string currentAutoId, currentName, currentRuntime, currentAncestry;
+        try
+        {
+            var current = entry.Element.Current;
+            currentPid = current.ProcessId;
+            currentType = current.ControlType.Id;
+            currentAutoId = current.AutomationId;
+            currentName = current.Name;
+            currentRuntime = RuntimeId(entry.Element);
+            currentAncestry = Ancestry(entry.Element, entry.Window);
+        }
+        catch (ElementNotAvailableException)
+        {
+            throw new DesktopError("STALE_REF", "Element is no longer available. Observe again or use rebind_candidates.", BuildStaleRefDetails(entry, "element_unavailable", deliveryOnStale));
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            throw new DesktopError("STALE_REF", "Element is no longer available. Observe again or use rebind_candidates.", BuildStaleRefDetails(entry, "element_unavailable", deliveryOnStale));
+        }
+
+        string? reason = null;
+        if (currentPid != entry.ElementPid || ProcessStarted(entry.ElementPid) != entry.ElementStarted) reason = "process_changed";
+        else if (currentRuntime != entry.RuntimeId) reason = "runtime_id_changed";
+        else if (currentType != entry.Type) reason = "control_type_changed";
+        else if (currentAutoId != entry.AutomationId) reason = "automation_id_changed";
+        else if (currentAncestry != entry.Ancestry) reason = "ancestry_changed";
+        else if (checkName && currentName != entry.Name) reason = "name_changed";
+
+        if (reason != null)
+            throw new DesktopError("STALE_REF", "Element identity changed. Observe again or use rebind_candidates.", BuildStaleRefDetails(entry, reason, deliveryOnStale));
         return entry;
+    }
+
+    private static string ControlTypeRoleName(int controlTypeId) => controlTypeId switch
+    {
+        50000 => "button", 50001 => "calendar", 50002 => "checkbox", 50003 => "combobox",
+        50004 => "edit", 50005 => "hyperlink", 50006 => "image", 50007 => "listitem",
+        50008 => "list", 50009 => "menu", 50010 => "menubar", 50011 => "menuitem",
+        50012 => "progressbar", 50013 => "radiobutton", 50014 => "scrollbar", 50015 => "slider",
+        50016 => "spinner", 50017 => "statusbar", 50018 => "tab", 50019 => "tabitem",
+        50020 => "text", 50021 => "toolbar", 50022 => "tooltip", 50023 => "tree",
+        50024 => "treeitem", 50025 => "custom", 50026 => "group", 50028 => "datagrid",
+        50029 => "dataitem", 50030 => "document", 50032 => "window", 50033 => "pane",
+        _ => "control"
+    };
+
+    private object BuildStaleRefDetails(ElementEntry stale, string reason, string delivery)
+    {
+        UiItem[]? candidates = null;
+        try
+        {
+            if (ValidWindow(stale.Window) && !Native.IsIconic(stale.Window.Handle))
+                candidates = FindRebindCandidates(stale, reason);
+        }
+        catch { }
+
+        return new
+        {
+            delivery,
+            stale_reason = reason,
+            window_id = stale.Window.Id,
+            previous = new
+            {
+                role = ControlTypeRoleName(stale.Type),
+                name = Trim(stale.Name, 120),
+                automation_id = string.IsNullOrEmpty(stale.AutomationId) ? null : stale.AutomationId
+            },
+            rebind_candidates = candidates is { Length: > 0 } ? candidates : null
+        };
+    }
+
+    private UiItem[] FindRebindCandidates(ElementEntry stale, string reason)
+    {
+        var results = new List<(UiItem Item, int Score)>();
+        if (reason is "name_changed" or "ancestry_changed")
+        {
+            try
+            {
+                var cur = stale.Element.Current;
+                if (!cur.IsPassword && cur.ControlType.Id == stale.Type && RuntimeId(stale.Element) == stale.RuntimeId)
+                {
+                    var freshRef = AddRef(stale.Window, stale.Element);
+                    results.Add((ReadItem(freshRef, stale.Element, "", false, stale.Window, false), 1000));
+                    return results.Select(r => r.Item).ToArray();
+                }
+            }
+            catch { }
+        }
+
+        if (string.IsNullOrEmpty(stale.AutomationId) && string.IsNullOrEmpty(stale.Name)) return [];
+        var sw = Stopwatch.StartNew();
+        var visited = 0;
+        var rawMatches = new List<(AutomationElement El, AutomationElement.CachedSnapshot Snap, string Context, AncestryChain? Chain, int Score)>();
+        var root = AutomationElement.FromHandleBuildCache(stale.Window.Handle);
+        var queue = new Queue<(AutomationElement El, int Depth, string Context, AncestryChain? Chain)>();
+        queue.Enqueue((root, 0, "", null));
+        var walker = TreeWalker.ControlViewWalker;
+
+        while (queue.Count > 0 && visited < 250 && sw.ElapsedMilliseconds < 120)
+        {
+            var (el, level, ctx, chain) = queue.Dequeue();
+            try
+            {
+                visited++;
+                var snap = el.ReadCached();
+                if (level > 0 && !snap.IsPassword && snap.ControlTypeId == stale.Type)
+                {
+                    var sameAuto = !string.IsNullOrEmpty(stale.AutomationId) && snap.AutomationId == stale.AutomationId;
+                    var exactName = !string.IsNullOrEmpty(stale.Name) && string.Equals(snap.Name, stale.Name, StringComparison.OrdinalIgnoreCase);
+                    var looseName = !exactName && !string.IsNullOrEmpty(stale.Name) && MatchesLoose(snap.Name, stale.Name);
+                    if (sameAuto || exactName || looseName)
+                    {
+                        var score = (sameAuto ? 400 : 0) + (exactName ? 200 : looseName ? 80 : 0) + (!snap.IsOffscreen ? 100 : 0) + (snap.IsEnabled ? 50 : 0);
+                        rawMatches.Add((el, snap, ctx, chain, score));
+                    }
+                }
+                if (level >= 10) continue;
+                var nextCtx = string.IsNullOrWhiteSpace(snap.Name) || level == 0 ? ctx : Trim(string.IsNullOrEmpty(ctx) ? snap.Name : $"{ctx} / {snap.Name}", 160);
+                var selfPart = $"{snap.RuntimeId}:{snap.ControlTypeId}:{snap.AutomationId}:{snap.Name}";
+                var childChain = snap.NativeWindowHandle == stale.Window.Handle.ToInt64()
+                    ? new AncestryChain(selfPart, null)
+                    : new AncestryChain(selfPart, level == 0 && chain == null ? AncestryChainFrom(el, stale.Window) : chain);
+                var child = walker.GetFirstChildCached(el);
+                while (child != null && queue.Count + visited < 250 && sw.ElapsedMilliseconds < 120)
+                {
+                    queue.Enqueue((child, level + 1, nextCtx, childChain));
+                    child = walker.GetNextSiblingCached(child);
+                }
+            }
+            catch { }
+        }
+
+        foreach (var m in rawMatches.OrderByDescending(x => x.Score).Take(3))
+        {
+            var r = AddRef(stale.Window, m.El, m.Snap, FormatChain(m.Chain));
+            results.Add((ReadItem(r, m.El, m.Snap, m.Context, false, stale.Window, false), m.Score));
+        }
+        return results.Select(r => r.Item).ToArray();
     }
 
     private string AddRef(WindowEntry window, AutomationElement element)
@@ -209,7 +349,13 @@ internal sealed partial class DesktopService : IDisposable
         var items = new List<UiItem>();
         var visited = 0;
         var matchesCount = 0;
+        var clientControlsCount = 0;
         var pick = find ? args.Text("pick") ?? "all" : "all";
+        var rankedFind = find && pick == "all";
+        var foldedName = !exact && name != null ? FoldSearchText(name) : null;
+        var rankedBuffer = rankedFind
+            ? new List<(AutomationElement Element, AutomationElement.CachedSnapshot Snap, string Context, bool More, AncestryChain? Chain, int Order, int Score)>()
+            : null;
         var requestedIndex = args.Number("index", 0, 0, 699);
         var complete = true;
         var stopwatch = Stopwatch.StartNew();
@@ -228,8 +374,17 @@ internal sealed partial class DesktopService : IDisposable
                 var elementRole = snap.ControlType.ProgrammaticName.Replace("ControlType.", "").ToLowerInvariant();
                 var elementName = snap.Name;
                 var isInteractive = IsInteractive(snap.ControlType);
+                if (level > 0 && !find)
+                {
+                    var autoId = snap.AutomationId;
+                    var isSystemChrome = autoId is "TitleBar" or "Minimize" or "Maximize" or "Restore" or "Close" or "SystemMenuBar"
+                        || elementRole is "titlebar" or "menubar"
+                        || context.EndsWith("/ System", StringComparison.Ordinal) || context == "System";
+                    if (!isSystemChrome && (isInteractive || snap.ControlType == ControlType.Document || (snap.ControlType == ControlType.Text && !string.IsNullOrWhiteSpace(elementName))))
+                        clientControlsCount++;
+                }
                 var roleMatches = role == null || elementRole == role;
-                var nameMatches = name == null || (exact ? string.Equals(elementName, name, StringComparison.OrdinalIgnoreCase) : elementName.Contains(name, StringComparison.OrdinalIgnoreCase));
+                var nameMatches = name == null || (exact ? string.Equals(elementName, name, StringComparison.OrdinalIgnoreCase) : MatchesLoose(elementName, name));
                 var child = walker.GetFirstChildCached(element);
                 var more = child != null && level >= depth;
                 var include = roleMatches && nameMatches && (!find || ExtraFilters(element, args, exact, ref complete)) && (!interactiveOnly || isInteractive || more || level == 0);
@@ -240,9 +395,30 @@ internal sealed partial class DesktopService : IDisposable
                     if (pick == "last") items.Clear();
                     if (selected)
                     {
-                        if (items.Count == limit) { complete = false; break; }
                         var resolvedChain = level == 0 && rootEntry == null ? (chain ??= AncestryChainFrom(element, window)) : chain;
-                        items.Add(ReadItem(AddRef(window, element, snap, FormatChain(resolvedChain)), element, snap, context, more, window, includeBounds));
+                        if (rankedFind)
+                        {
+                            if (rankedBuffer!.Count < 256)
+                            {
+                                var visible = !snap.IsOffscreen && !snap.BoundingRectangle.IsEmpty && snap.BoundingRectangle.Width > 0 && snap.BoundingRectangle.Height > 0;
+                                var score = (visible ? 1000 : 0) + (snap.IsEnabled ? 500 : 0) + (isInteractive ? 250 : 0);
+                                if (name != null)
+                                {
+                                    if (string.Equals(elementName, name, StringComparison.OrdinalIgnoreCase)) score += 120;
+                                    else if (foldedName != null && FoldSearchText(elementName) == foldedName) score += 90;
+                                    else if (elementName.StartsWith(name, StringComparison.OrdinalIgnoreCase) || (foldedName is { Length: > 0 } && FoldSearchText(elementName).StartsWith(foldedName, StringComparison.Ordinal))) score += 60;
+                                    else if (elementName.Contains(name, StringComparison.OrdinalIgnoreCase)) score += 30;
+                                    else score += 10;
+                                }
+                                rankedBuffer.Add((element, snap, context, more, resolvedChain, matchIndex, score));
+                            }
+                            else complete = false;
+                        }
+                        else
+                        {
+                            if (items.Count == limit) { complete = false; break; }
+                            items.Add(ReadItem(AddRef(window, element, snap, FormatChain(resolvedChain)), element, snap, context, more, window, includeBounds));
+                        }
                     }
                 }
                 if (level >= depth) { if (child != null) complete = false; continue; }
@@ -261,6 +437,12 @@ internal sealed partial class DesktopService : IDisposable
             catch (ElementNotAvailableException) { complete = false; }
             catch (System.Runtime.InteropServices.COMException) { complete = false; }
             catch (DesktopError error) when (error.Code is "STALE_REF" or "PERMISSION_DENIED") { complete = false; }
+        }
+        if (rankedFind && rankedBuffer != null)
+        {
+            if (rankedBuffer.Count > limit) complete = false;
+            foreach (var c in rankedBuffer.OrderByDescending(x => x.Score).ThenBy(x => x.Order).Take(limit))
+                items.Add(ReadItem(AddRef(window, c.Element, c.Snap, FormatChain(c.Chain)), c.Element, c.Snap, c.Context, c.More, window, includeBounds));
         }
         if (find && pick == "last" && !complete) items.Clear();
         var snapshot = $"s-{epoch}-{++sequence}";
@@ -305,7 +487,15 @@ internal sealed partial class DesktopService : IDisposable
             }
             return new { snapshot, window_id = window.Id, mode = "diff", base_snapshot = since, complete, items = changed, removed = previous.Items.Where(item => !newItems.ContainsKey(Key(item)) || changedKeys.Contains(Key(item))).Select(item => item.Ref).ToArray(), unchanged = unchanged.Count, visited };
         }
-        return new { snapshot, window_id = window.Id, mode = "full", complete, items, visited, match_count = find ? matchesCount : (int?)null, needs_narrowing = find && (!complete || pick != "count" && items.Count != 1), diff_reset = since != null ? "Baseline missing, incomplete, expired, or scope changed; use this full result." : null };
+        bool? uiaBlind = null;
+        string? uiaBlindHint = null;
+        if (!find && rootEntry == null && complete && depth >= 3 && limit >= 10 && clientControlsCount == 0 && visited <= 12
+            && Native.GetWindowRect(window.Handle, out var obsWinRect) && obsWinRect.Width >= 200 && obsWinRect.Height >= 150)
+        {
+            uiaBlind = true;
+            uiaBlindHint = "Window exposes no client UIA controls (canvas/DirectX/custom UI). Use desktop_read { operation: 'ocr', window_id }, desktop_act { action: 'click_ocr', window_id, text }, or desktop_capture { window_id, annotate: true, include_ocr: true }.";
+        }
+        return new { snapshot, window_id = window.Id, mode = "full", complete, items, visited, uia_blind = uiaBlind, uia_blind_hint = uiaBlindHint, match_count = find ? matchesCount : (int?)null, needs_narrowing = find && (!complete || pick != "count" && items.Count != 1), diff_reset = since != null ? "Baseline missing, incomplete, expired, or scope changed; use this full result." : null };
     }
 
     private static bool IsInteractive(ControlType type)
@@ -344,7 +534,8 @@ internal sealed partial class DesktopService : IDisposable
         var expectation = args.TryGetProperty("expect", out var expect) ? ValidateExpectation(expect) : (Expectation?)null;
         ElementEntry? target = null;
         WindowEntry window;
-        if (action == "focus_window" || action is "click_point" or "mouse_move" or "mouse_wheel" or "drag_point" or "click_mark") window = GetWindow(args.Text("window_id"));
+        var windowScopedKey = action is "type_text" or "press_key" && !args.TryGetProperty("ref", out _);
+        if (action == "focus_window" || action is "click_point" or "mouse_move" or "mouse_wheel" or "drag_point" or "click_mark" or "click_ocr" || windowScopedKey) window = GetWindow(args.Text("window_id"));
         else
         {
             target = Resolve(args.Text("ref"));
@@ -365,7 +556,8 @@ internal sealed partial class DesktopService : IDisposable
         }
         var text = args.Text("text", 10000);
         var key = args.Text("key", 50);
-        if ((action == "set_value" || action == "type_text") && text == null) throw new DesktopError("INVALID_ARGUMENT", "text is required.");
+        if ((action == "set_value" || action == "type_text" || action == "click_ocr") && string.IsNullOrEmpty(text) && (action != "set_value" || text == null))
+            throw new DesktopError("INVALID_ARGUMENT", "text is required.");
         if (action == "press_key" && key == null) throw new DesktopError("INVALID_ARGUMENT", "key is required.");
         if (target != null && target.Element.Current.IsEnabled && target.Element.Current.IsOffscreen && action != "scroll_into_view" && args.Flag("auto_scroll", true))
         {
@@ -376,21 +568,62 @@ internal sealed partial class DesktopService : IDisposable
                 target = Resolve(target.Ref);
             }
         }
-        if (target != null && (!target.Element.Current.IsEnabled || (target.Element.Current.IsOffscreen && action != "scroll_into_view"))) throw new DesktopError("NOT_ACTIONABLE", "Control is disabled or offscreen. Observe its current state.");
+        if (target != null && (!target.Element.Current.IsEnabled || (target.Element.Current.IsOffscreen && action != "scroll_into_view")))
+        {
+            var blockedByModal = !target.Element.Current.IsEnabled && (!Native.IsWindowEnabled(window.Handle) || FindActiveModalOrOwnedPopup(window) != IntPtr.Zero);
+            throw new DesktopError("NOT_ACTIONABLE", "Control is disabled or offscreen. Observe its current state.", blockedByModal ? DescribeWindowBlocker(window) : null);
+        }
         if (target?.Element.Current.IsPassword == true) throw new DesktopError("PASSWORD_FIELD", "Password fields are excluded from this plugin.");
         Native.RequireInputPrivilege(window.Pid);
         if (target != null && target.ElementPid != window.Pid) Native.RequireInputPrivilege(target.ElementPid);
-        if (target != null)
+        if (ControlPresentation.Active && (target != null || windowScopedKey || action is "click_ocr" or "click_mark"))
         {
-            CursorOverlay.Highlight(target.Element.Current.BoundingRectangle, action is "focus" or "type_text" or "set_value" or "press_key", action is "click" or "double_click" or "triple_click", target.Element.Current.ControlType == ControlType.Button || target.Element.Current.ControlType == ControlType.Hyperlink || target.Element.Current.ControlType == ControlType.MenuItem);
+            if (Native.IsIconic(window.Handle)) Native.ShowWindow(window.Handle, 9);
+            if (!Native.ForegroundOwns(window.Handle)) _ = Native.ActivateWindow(window.Handle);
+        }
+        if (Native.GetWindowRect(window.Handle, out var activeWinRect) && activeWinRect.Width > 0 && activeWinRect.Height > 0)
+            ControlPresentation.FocusMonitor(new Rectangle(activeWinRect.Left, activeWinRect.Top, activeWinRect.Width, activeWinRect.Height));
+
+        var scrollDir = action == "scroll" ? args.Text("direction") : null;
+        var verb = action == "scroll"
+            ? scrollDir switch { "up" => "đang cuộn lên", "down" => "đang cuộn xuống", "left" => "đang cuộn trái", "right" => "đang cuộn phải", _ => "đang cuộn" }
+            : ActionVerb(action);
+        var captionTarget = action == "press_key"
+            ? (string.IsNullOrWhiteSpace(target?.Name) ? key : $"{key} · {target!.Name}")
+            : target?.Name;
+        var actionCaption = PresentationTheme.ActionCaption(verb, captionTarget);
+        var actionCue = action switch
+        {
+            "scroll" => scrollDir switch { "up" => PointerCue.ScrollUp, "down" => PointerCue.ScrollDown, "left" => PointerCue.ScrollLeft, "right" => PointerCue.ScrollRight, _ => PointerCue.None },
+            "type_text" or "set_value" or "clear" or "press_key" => PointerCue.TypeKey,
+            _ => PointerCue.None
+        };
+
+        if (target != null && action != "scroll_into_view")
+        {
+            var shouldPulse = action is "click" or "check" or "uncheck" or "toggle" or "select" or "expand" or "collapse";
+            var isPressable = target.Element.Current.ControlType == ControlType.Button || target.Element.Current.ControlType == ControlType.Hyperlink || target.Element.Current.ControlType == ControlType.MenuItem;
+            CursorOverlay.Highlight(target.Element.Current.BoundingRectangle, action is "focus" or "type_text" or "set_value" or "press_key", shouldPulse, isPressable, actionCaption, waitGlide: true, cue: actionCue);
             if (CursorOverlay.WaitBeforeAction()) _ = Resolve(target.Ref); // Presentation delays cannot waive the normal identity guard.
         }
+        else if (target == null && action is "focus_window" or "type_text" or "press_key")
+        {
+            ControlPresentation.SetActionCaption(actionCaption);
+            if (action is "type_text" or "press_key")
+            {
+                var focusRect = ResolveWindowInputHighlight(window);
+                if (focusRect is Rectangle fr)
+                    _ = ControlPresentation.Approach(fr, null, false, actionCaption, immediate: false, waitGlide: false, cue: PointerCue.TypeKey);
+            }
+        }
+        var observeAfter = args.Text("observe_after") ?? "none";
+        var prePulse = observeAfter is "diff" or "snapshot" ? CaptureUiPulse(window, target) : default;
         var delivery = "sent";
         ControlPresentation.Check();
         switch (action)
         {
             case "focus_window":
-                if (!Native.ActivateWindow(window.Handle)) throw new DesktopError("FOCUS_DENIED", "Windows did not grant foreground focus.");
+                if (!Native.ActivateWindow(window.Handle)) throw new DesktopError("FOCUS_DENIED", "Windows did not grant foreground focus.", DescribeWindowBlocker(window));
                 break;
             case "click":
                 if (args.TryGetProperty("modifiers", out var pointerModifiers) && pointerModifiers.GetArrayLength() > 0) PhysicalElementAction(args, target!, action);
@@ -443,18 +676,36 @@ internal sealed partial class DesktopService : IDisposable
                 break;
             case "expand": RequirePattern<ExpandCollapsePattern>(target!, ExpandCollapsePattern.Pattern).Expand(); break;
             case "collapse": RequirePattern<ExpandCollapsePattern>(target!, ExpandCollapsePattern.Pattern).Collapse(); break;
-            case "scroll_into_view": RequirePattern<ScrollItemPattern>(target!, ScrollItemPattern.Pattern).ScrollIntoView(); break;
+            case "scroll_into_view":
+                RequirePattern<ScrollItemPattern>(target!, ScrollItemPattern.Pattern).ScrollIntoView();
+                ControlPresentation.Delay(60);
+                var scrolledBounds = target!.Element.Current.BoundingRectangle;
+                if (!scrolledBounds.IsEmpty && scrolledBounds.Width > 0 && scrolledBounds.Height > 0)
+                    CursorOverlay.Highlight(scrolledBounds, false, false, false, actionCaption, waitGlide: false);
+                break;
             case "scroll":
                 var direction = args.Text("direction");
                 var amount = args.Text("amount") ?? "small";
                 if (direction is not ("up" or "down" or "left" or "right") || amount is not ("small" or "large")) throw new DesktopError("INVALID_ARGUMENT", "Scroll needs a supported direction and amount.");
-                var increment = amount == "large" ? ScrollAmount.LargeIncrement : ScrollAmount.SmallIncrement;
-                var decrement = amount == "large" ? ScrollAmount.LargeDecrement : ScrollAmount.SmallDecrement;
-                var scrolling = RequirePattern<ScrollPattern>(target!, ScrollPattern.Pattern);
-                for (var unit = 0; unit < args.Number("steps", 1, 1, 30); unit++)
+                var stepsCount = args.Number("steps", 1, 1, 30);
+                if (target!.Element.TryGetCurrentPattern(ScrollPattern.Pattern, out var rawScrolling))
                 {
-                    _ = Resolve(target!.Ref);
-                    ControlPresentation.Check(); scrolling.Scroll(direction == "right" ? increment : direction == "left" ? decrement : ScrollAmount.NoAmount, direction == "down" ? increment : direction == "up" ? decrement : ScrollAmount.NoAmount);
+                    var increment = amount == "large" ? ScrollAmount.LargeIncrement : ScrollAmount.SmallIncrement;
+                    var decrement = amount == "large" ? ScrollAmount.LargeDecrement : ScrollAmount.SmallDecrement;
+                    var scrolling = (ScrollPattern)rawScrolling;
+                    for (var unit = 0; unit < stepsCount; unit++)
+                    {
+                        _ = Resolve(target!.Ref, deliveryOnStale: unit > 0 ? "unknown" : "not_sent");
+                        ControlPresentation.Check(); scrolling.Scroll(direction == "right" ? increment : direction == "left" ? decrement : ScrollAmount.NoAmount, direction == "down" ? increment : direction == "up" ? decrement : ScrollAmount.NoAmount);
+                    }
+                }
+                else
+                {
+                    var wheelPt = ElementPoint(target!, true);
+                    var stepNotch = (amount == "large" ? 360 : 120) * stepsCount;
+                    var vDelta = direction == "up" ? stepNotch : direction == "down" ? -stepNotch : 0;
+                    var hDelta = direction == "right" ? stepNotch : direction == "left" ? -stepNotch : 0;
+                    Native.WheelAt(wheelPt.X, wheelPt.Y, vDelta, hDelta);
                 }
                 break;
             case "focus":
@@ -464,16 +715,32 @@ internal sealed partial class DesktopService : IDisposable
             case "type_text":
             case "press_key":
                 EnsureForeground(window);
-                var focused = AutomationElement.FocusedElement;
-                if (focused == null || RuntimeId(focused) != target!.RuntimeId) throw new DesktopError("FOCUS_MISMATCH", "Focus is not on this ref. Use focus and verify before typing.");
+                if (target != null)
+                {
+                    var focused = AutomationElement.FocusedElement;
+                    if (focused == null || RuntimeId(focused) != target.RuntimeId) throw new DesktopError("FOCUS_MISMATCH", "Focus is not on this ref. Use focus and verify before typing, or pass window_id without ref for custom/canvas UI.");
+                }
                 if (action == "type_text" && args.TryGetProperty("interval_ms", out _))
                 {
                     var interval = args.Number("interval_ms", 1, 1, 2000);
+                    var lastFlashTick = Environment.TickCount64;
                     foreach (var rune in text!.EnumerateRunes())
                     {
                         EnsureForeground(window);
-                        if (AutomationElement.FocusedElement is not AutomationElement typingFocus || RuntimeId(typingFocus) != target!.RuntimeId) throw new DesktopError("FOCUS_CHANGED", "Typing was interrupted after partial delivery because focus changed. Inspect text before continuing.", new { delivery = "unknown" });
-                        Native.TypeText(rune.ToString()); ControlPresentation.Delay(interval);
+                        if (target != null && (AutomationElement.FocusedElement is not AutomationElement typingFocus || RuntimeId(typingFocus) != target.RuntimeId)) throw new DesktopError("FOCUS_CHANGED", "Typing was interrupted after partial delivery because focus changed. Inspect text before continuing.", new { delivery = "unknown" });
+                        Native.TypeText(rune.ToString());
+                        if (Environment.TickCount64 - lastFlashTick >= 260)
+                        {
+                            lastFlashTick = Environment.TickCount64;
+                            if (target != null)
+                            {
+                                var tb = target.Element.Current.BoundingRectangle;
+                                if (!tb.IsEmpty && tb.Width > 0 && tb.Height > 0)
+                                    ControlPresentation.FlashHighlight(Rectangle.FromLTRB((int)tb.Left, (int)tb.Top, (int)tb.Right, (int)tb.Bottom));
+                            }
+                            ControlPresentation.TriggerCue(PointerCue.TypeKey);
+                        }
+                        ControlPresentation.Delay(interval);
                     }
                 }
                 else if (action == "type_text") Native.TypeText(text!); else Native.KeyChord(key!, args.Flag("force"));
@@ -490,14 +757,15 @@ internal sealed partial class DesktopService : IDisposable
             case "mouse_wheel":
             case "drag_point": PointAction(args, window, action); break;
             case "click_mark": ClickMark(args, window); break;
+            case "click_ocr": ClickOcr(args, window); break;
             default: throw new DesktopError("INVALID_ARGUMENT", "Unsupported action.");
         }
         if (action is "focus" or "type_text" or "set_value" or "press_key") CursorOverlay.Caret(Native.CaretRectangle(window.Handle));
-        var observeAfter = args.Text("observe_after") ?? "none";
         if (expectation == null)
         {
-            var obs = ObserveAfterAction(args, window, observeAfter, out var obsErr);
-            return new { delivery, verification = "not_requested", retry = "observe_first", window_id = window.Id, observation = obs, observation_error = obsErr };
+            var obs = ObserveAfterAction(args, window, target, observeAfter, prePulse, expectationWaited: false, delivery, out var obsErr);
+            var spawned = DetectSpawnedSurface(window, prePulse.Foreground);
+            return new { delivery, verification = "not_requested", retry = "observe_first", window_id = window.Id, spawned_window = spawned, observation = obs, observation_error = obsErr };
         }
         var timer = Stopwatch.StartNew();
         object? actual = null;
@@ -506,26 +774,101 @@ internal sealed partial class DesktopService : IDisposable
             actual = ReadExpectation(expectation, target, window);
             if (Equals(actual, expectation.Expected))
             {
-                var obs = ObserveAfterAction(args, window, observeAfter, out var obsErr);
-                return new { delivery, verification = "passed", property = expectation.Property, actual = ShortActual(actual), window_id = window.Id, observation = obs, observation_error = obsErr };
+                var obs = ObserveAfterAction(args, window, target, observeAfter, prePulse, expectationWaited: timer.ElapsedMilliseconds >= 20, delivery, out var obsErr);
+                var spawned = DetectSpawnedSurface(window, prePulse.Foreground);
+                return new { delivery, verification = "passed", property = expectation.Property, actual = ShortActual(actual), window_id = window.Id, spawned_window = spawned, observation = obs, observation_error = obsErr };
             }
             if (timer.ElapsedMilliseconds >= timeout) break;
             ControlPresentation.Delay(70);
         } while (true);
-        var failedObs = ObserveAfterAction(args, window, observeAfter, out var failedObsErr);
-        return new { delivery, verification = "failed", property = expectation.Property, actual = ShortActual(actual), reason = "Postcondition was not observed before timeout. Do not repeat input without reading current state.", retry = "observe_first", window_id = window.Id, observation = failedObs, observation_error = failedObsErr };
+        var failedObs = ObserveAfterAction(args, window, target, observeAfter, prePulse, expectationWaited: true, delivery, out var failedObsErr);
+        var failedSpawned = DetectSpawnedSurface(window, prePulse.Foreground);
+        return new { delivery, verification = "failed", property = expectation.Property, actual = ShortActual(actual), reason = "Postcondition was not observed before timeout. Do not repeat input without reading current state.", retry = "observe_first", window_id = window.Id, spawned_window = failedSpawned, observation = failedObs, observation_error = failedObsErr };
     }
 
-    private object? ObserveAfterAction(JsonElement args, WindowEntry window, string observeAfter, out string? errorCode)
+    private readonly record struct UiPulse(IntPtr Foreground, string Title, string FocusedId, string TargetStamp);
+
+    private static Rectangle? ResolveWindowInputHighlight(WindowEntry window)
+    {
+        try
+        {
+            if (Native.CaretRectangle(window.Handle) is System.Windows.Rect caret && caret.Width >= 0 && caret.Height > 0)
+                return new Rectangle((int)caret.Left - 8, (int)caret.Top - 4, Math.Max(24, (int)caret.Width + 16), Math.Max(22, (int)caret.Height + 8));
+            if (AutomationElement.FocusedElement is AutomationElement focused && focused.Current.ProcessId == window.Pid)
+            {
+                var b = focused.Current.BoundingRectangle;
+                if (!b.IsEmpty && b.Width > 4 && b.Height > 4 && Native.GetWindowRect(window.Handle, out var wr)
+                    && (b.Width < wr.Width - 16 || b.Height < wr.Height - 16))
+                {
+                    return Rectangle.FromLTRB((int)b.Left, (int)b.Top, (int)b.Right, (int)b.Bottom);
+                }
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    private static UiPulse CaptureUiPulse(WindowEntry window, ElementEntry? target)
+    {
+        var fg = Native.GetForegroundWindow();
+        var tb = new StringBuilder(256);
+        if (Native.IsWindow(window.Handle)) Native.GetWindowText(window.Handle, tb, tb.Capacity);
+        var focusedId = "";
+        try { if (AutomationElement.FocusedElement is AutomationElement f) focusedId = RuntimeId(f); } catch { }
+        var stamp = "";
+        if (target != null)
+        {
+            try
+            {
+                var cur = target.Element.Current;
+                var val = !cur.IsPassword && target.Element.TryGetCurrentPattern(ValuePattern.Pattern, out var vp) ? Trim(((ValuePattern)vp).Current.Value, 80) : "";
+                var tog = target.Element.TryGetCurrentPattern(TogglePattern.Pattern, out var tp) ? ((TogglePattern)tp).Current.ToggleState.ToString() : "";
+                var exp = target.Element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var ep) ? ((ExpandCollapsePattern)ep).Current.ExpandCollapseState.ToString() : "";
+                stamp = $"{cur.Name}|{cur.IsEnabled}|{val}|{tog}|{exp}";
+            }
+            catch { stamp = "unavailable"; }
+        }
+        return new UiPulse(fg, tb.ToString(), focusedId, stamp);
+    }
+
+    private static void WaitForUiSettle(WindowEntry window, ElementEntry? target, UiPulse prePulse, int settleMs, bool expectationWaited, bool explicitSettle, string delivery)
+    {
+        if (settleMs <= 0) return;
+        if (delivery == "already_satisfied") { ControlPresentation.Delay(Math.Min(settleMs, 20)); return; }
+        if (expectationWaited && !explicitSettle) { ControlPresentation.Delay(Math.Min(settleMs, 25)); return; }
+        if (explicitSettle) { ControlPresentation.Delay(settleMs); return; }
+
+        // Default settle_ms (120ms): if focus/title/foreground moved (e.g. popup/dialog opened), wait until 2 slices stabilize; otherwise honor the 120ms budget so sibling async state updates complete.
+        var sw = Stopwatch.StartNew();
+        var previous = CaptureUiPulse(window, target);
+        var quietSlices = 0;
+        while (sw.ElapsedMilliseconds < settleMs)
+        {
+            var slice = (int)Math.Min(25, settleMs - sw.ElapsedMilliseconds);
+            if (slice <= 0) break;
+            ControlPresentation.Delay(slice);
+            var current = CaptureUiPulse(window, target);
+            if (current.Foreground != prePulse.Foreground && current == previous && sw.ElapsedMilliseconds >= 60)
+            {
+                quietSlices++;
+                if (quietSlices >= 2) break;
+            }
+            else quietSlices = 0;
+            previous = current;
+        }
+    }
+
+    private object? ObserveAfterAction(JsonElement args, WindowEntry window, ElementEntry? target, string observeAfter, UiPulse prePulse, bool expectationWaited, string delivery, out string? errorCode)
     {
         errorCode = null;
         if (observeAfter is not ("diff" or "snapshot")) return null;
+        var explicitSettle = args.TryGetProperty("settle_ms", out _);
         var settle = args.Number("settle_ms", 120, 0, 1500);
-        if (settle > 0) ControlPresentation.Delay(settle);
+        if (settle > 0) WaitForUiSettle(window, target, prePulse, settle, expectationWaited, explicitSettle, delivery);
         try
         {
             string? baselineKey = null;
-            int depth = 3, limit = 30;
+            int depth = 5, limit = 40;
             bool interactiveOnly = true, includeBounds = false;
             if (observeAfter == "diff")
             {
@@ -565,10 +908,29 @@ internal sealed partial class DesktopService : IDisposable
         if (!entry.Element.TryGetCurrentPattern(pattern, out var result)) throw new DesktopError("ACTION_UNSUPPORTED", "The control does not support this semantic action.");
         return (T)result;
     }
-    private static void EnsureForeground(WindowEntry window)
+    private void EnsureForeground(WindowEntry window)
     {
-        if (!Native.ForegroundOwns(window.Handle)) throw new DesktopError("WINDOW_NOT_FOREGROUND", "Use focus_window explicitly before physical input or capture.");
+        if (!Native.ForegroundOwns(window.Handle))
+            throw new DesktopError("WINDOW_NOT_FOREGROUND", "Use focus_window explicitly before physical input or capture.", DescribeWindowBlocker(window));
     }
+    private static string ActionVerb(string action) => action switch
+    {
+        "click" or "click_point" or "click_mark" or "click_ocr" => "đang bấm",
+        "right_click" => "đang chuột phải",
+        "double_click" => "đang nháy đúp",
+        "triple_click" => "đang nháy ba",
+        "hover" or "mouse_move" => "đang di chuột",
+        "drag" or "drag_point" => "đang kéo thả",
+        "set_value" or "type_text" => "đang nhập liệu",
+        "clear" => "đang xóa nội dung",
+        "check" or "uncheck" or "toggle" => "đang bật/tắt",
+        "select" => "đang chọn",
+        "expand" or "collapse" => "đang mở/đóng",
+        "scroll" or "scroll_into_view" or "mouse_wheel" => "đang cuộn",
+        "press_key" => "đang nhấn phím",
+        "focus" or "focus_window" => "đang chuyển tiêu điểm",
+        _ => "đang thao tác"
+    };
     private static object? ShortActual(object? actual) => actual is string text ? Trim(text, 180) : actual;
     private sealed record Expectation(string? Ref, string Property, object Expected);
     private Expectation ValidateExpectation(JsonElement expect)
@@ -613,7 +975,7 @@ internal sealed partial class DesktopService : IDisposable
         catch (DesktopError ex) when (ex.Code is "STALE_REF" or "WINDOW_NOT_FOUND" or "WINDOW_CHANGED") { return null; }
     }
 
-    private object Capture(JsonElement args)
+    internal object Capture(JsonElement args)
     {
         if (args.Text("display_id") is string displayId) return CaptureDisplay(args, displayId);
         var window = GetWindow(args.Text("window_id"));
@@ -626,7 +988,7 @@ internal sealed partial class DesktopService : IDisposable
         if (mode == "screen") visible = Rectangle.Intersect(visible, System.Windows.Forms.SystemInformation.VirtualScreen);
         if (visible.Width <= 0 || visible.Height <= 0) throw new DesktopError("CAPTURE_UNAVAILABLE", "Window is outside the visible desktop.");
         if ((long)visible.Width * visible.Height > 16000000) throw new DesktopError("CAPTURE_TOO_LARGE", "Choose a smaller window.");
-        using var raw = mode == "window" ? WindowCapture.Capture(window.Handle) : new Bitmap(visible.Width, visible.Height, PixelFormat.Format24bppRgb);
+        using var raw = mode == "window" ? WindowCapture.Capture(window.Handle) : new Bitmap(visible.Width, visible.Height, PixelFormat.Format32bppArgb);
         if (mode == "screen") { using var graphics = Graphics.FromImage(raw); graphics.CopyFromScreen(visible.Location, System.Drawing.Point.Empty, visible.Size); }
         else visible.Size = raw.Size;
         var fullSource = visible;
@@ -647,25 +1009,28 @@ internal sealed partial class DesktopService : IDisposable
         var imageWidth = Math.Max(1, (int)Math.Round(bitmap.Width * scale));
         var imageHeight = Math.Max(1, (int)Math.Round(bitmap.Height * scale));
         var annotate = args.Flag("annotate");
+        var includeOcr = annotate && args.Flag("include_ocr");
+        var ocrLang = args.Text("language", 40);
         var maxMarks = args.Number("max_marks", 40, 1, 60);
         List<MarkEntry>? marksList = null;
         object[]? publicMarks = null;
+        LocalOcr.OcrScanResult? preResizedOcr = includeOcr ? LocalOcr.RecognizeBitmap(bitmap, visible, ocrLang, 4000) : null;
         using var stream = new MemoryStream();
         if (imageWidth == bitmap.Width && imageHeight == bitmap.Height)
         {
-            if (annotate) (marksList, publicMarks) = CollectAndAnnotateMarks(bitmap, window, visible, maxMarks);
+            if (annotate) (marksList, publicMarks) = CollectAndAnnotateMarks(bitmap, window, visible, maxMarks, preResizedOcr);
             bitmap.Save(stream, ImageFormat.Png);
         }
         else
         {
             using var resized = new Bitmap(bitmap, imageWidth, imageHeight);
-            if (annotate) (marksList, publicMarks) = CollectAndAnnotateMarks(resized, window, visible, maxMarks);
+            if (annotate) (marksList, publicMarks) = CollectAndAnnotateMarks(resized, window, visible, maxMarks, preResizedOcr);
             resized.Save(stream, ImageFormat.Png);
         }
         if (!Native.GetWindowRect(window.Handle, out var after) || !SameRect(rect, after)) throw new DesktopError("WINDOW_CHANGED", "Window geometry changed during capture. Capture again.");
         var id = $"c-{epoch}-{++sequence}";
         var captureRect = new Native.Rect { Left = visible.Left, Top = visible.Top, Right = visible.Right, Bottom = visible.Bottom };
-        captures[id] = new(window, captureRect, imageWidth, imageHeight, DateTime.UtcNow, Marks: marksList);
+        captures[id] = new(window, captureRect, imageWidth, imageHeight, DateTime.UtcNow, Marks: marksList, OcrScan: preResizedOcr);
         windowGeometry[id] = rect;
         return new { capture_id = id, window_id = window.Id, mode, width = imageWidth, height = imageHeight, source_region = new { x = visible.Left - rect.Left, y = visible.Top - rect.Top, width = visible.Width, height = visible.Height }, expires_in_ms = 10000, marks = publicMarks, image = Convert.ToBase64String(stream.ToArray()), note = mode == "window" ? "Window pixels from Windows.Graphics.Capture, including when occluded. Physical input still requires foreground and an unobscured point." : "Visible screen pixels; overlays can appear. Point clicks use image coordinates, require foreground, and consume this capture." };
     }
@@ -698,7 +1063,7 @@ internal sealed partial class DesktopService : IDisposable
         var screenX = capture.Rect.Left + (int)((x + 0.5) * capture.Rect.Width / capture.ImageWidth);
         var screenY = capture.Rect.Top + (int)((y + 0.5) * capture.Rect.Height / capture.ImageHeight);
         var hit = Native.GetAncestor(Native.WindowFromPoint(new Native.Point(screenX, screenY)), 2);
-        if (hit != window.Handle) throw new DesktopError("POINT_OBSCURED", "The point is covered by another window. Capture the current UI again.");
+        if (hit != window.Handle) throw new DesktopError("POINT_OBSCURED", "The point is covered by another window. Capture the current UI again.", DescribeWindowBlocker(window, hit));
         return new Native.Point(screenX, screenY);
     }
     private readonly Dictionary<string, Native.Rect> windowGeometry = new();
@@ -713,7 +1078,7 @@ internal sealed partial class DesktopService : IDisposable
         foreach (var key in captures.Where(pair => now - pair.Value.Created > TimeSpan.FromSeconds(10)).Select(pair => pair.Key).ToArray()) { captures.Remove(key); windowGeometry.Remove(key); }
         if (references.Count > 4000) { references.Clear(); observations.Clear(); }
         if (observations.Count > 16) observations.Remove(observations.Keys.First());
-        if (captures.Count > 4) { var key = captures.Keys.First(); captures.Remove(key); windowGeometry.Remove(key); }
+        if (captures.Count > 8) { var key = captures.Keys.First(); captures.Remove(key); windowGeometry.Remove(key); }
         var tick = Environment.TickCount64;
         foreach (var pid in processStartCache.Where(pair => tick - pair.Value.CheckedAt >= 5000).Select(pair => pair.Key).ToArray()) processStartCache.Remove(pid);
     }

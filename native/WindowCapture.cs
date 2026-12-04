@@ -136,7 +136,16 @@ internal static class WindowCapture
             catch (SharpGen.Runtime.SharpGenException)
             {
                 DisposeShared();
-                return CaptureWithDevice(window, timeoutMs);
+                try { return CaptureWithDevice(window, timeoutMs); }
+                catch { return CapturePrintWindow(window); }
+            }
+            catch (DesktopError error) when (error.Code is "CAPTURE_UNAVAILABLE" or "CAPTURE_TIMEOUT" or "CAPTURE_EMPTY")
+            {
+                return CapturePrintWindow(window);
+            }
+            catch (System.Runtime.InteropServices.COMException)
+            {
+                return CapturePrintWindow(window);
             }
         }
     }

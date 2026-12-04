@@ -11,14 +11,16 @@ namespace AgyComputerUse;
 internal sealed partial class DesktopService
 {
     private readonly Dictionary<string, IDataObject> clipboardSnapshots = new();
-    private object SystemOperation(JsonElement args)
+    internal object SystemOperation(JsonElement args)
     {
         var operation = args.Text("operation") ?? "status";
         if (operation.StartsWith("clipboard_", StringComparison.Ordinal) && !StaDispatcher.IsCurrent) return StaDispatcher.Run(() => SystemOperation(args));
         switch (operation)
         {
             case "control_status": return ControlPresentation.Status();
-            case "control_start": ControlPresentation.SetBanner(args.Text("label", 160)); return ControlPresentation.StartTask();
+            case "control_start":
+                if (args.TryGetProperty("label", out _)) ControlPresentation.SetBanner(args.Text("label", 160));
+                return ControlPresentation.StartTask();
             case "control_end": ControlPresentation.SetBanner(null); readers.Clear(); return ControlPresentation.EndTask();
             case "control_resume": return ControlPresentation.Resume();
             case "control_stop": ControlPresentation.Stop(); return ControlPresentation.Status();
@@ -30,7 +32,8 @@ internal sealed partial class DesktopService
                 Native.GetCursorPos(out var logical); Native.GetPhysicalCursorPos(out var physical); Native.GetClipCursor(out var clip);
                 var foreground = Native.GetForegroundWindow(); Native.GetWindowThreadProcessId(foreground, out var foregroundPid);
                 var foregroundClass = new StringBuilder(256); Native.GetClassName(foreground, foregroundClass, foregroundClass.Capacity);
-                return new { platform = "windows", version = "0.9.0", os_build = Environment.OSVersion.Version.ToString(), interactive_desktop = Native.InteractiveDesktop(), elevated = IsElevated(), integrity = Native.Integrity(Environment.ProcessId), memory_only = true, control = ControlPresentation.Status(), process_id = Environment.ProcessId, coordinate_system = "physical_pixels", taskbar = new { exists = taskbar != IntPtr.Zero, visible = taskbar != IntPtr.Zero && Native.IsWindowVisible(taskbar), cloaked = taskbar != IntPtr.Zero && Native.IsCloaked(taskbar), integrity = Native.Integrity((int)taskbarPid) }, held_input = "not_supported; every gesture releases its keys/buttons", window_capture = WindowCapture.Supported, screen_capture = true, accessibility = "UIA3 (CUIAutomation8)", session_id = currentSession, diagnostic = args.Flag("diagnostic") ? new { dpi_awareness = Native.GetAwarenessFromDpiAwarenessContext(Native.GetThreadDpiAwarenessContext()), logical_cursor = new { x = logical.X, y = logical.Y }, physical_cursor = new { x = physical.X, y = physical.Y }, clip = new { x = clip.Left, y = clip.Top, width = clip.Width, height = clip.Height }, foreground_app = ProcessName((int)foregroundPid), foreground_class = foregroundClass.ToString(), helper_token = Native.TokenFlags(Environment.ProcessId), shell_token = Native.TokenFlags((int)taskbarPid), job_ui_limits = Native.JobUiLimits() } : null };
+                var ocrLangs = LocalOcr.AvailableLanguages();
+                return new { platform = "windows", version = "1.2.0", os_build = Environment.OSVersion.Version.ToString(), interactive_desktop = Native.InteractiveDesktop(), elevated = IsElevated(), integrity = Native.Integrity(Environment.ProcessId), memory_only = true, ocr_available = ocrLangs.Length > 0, ocr_languages = ocrLangs, control = ControlPresentation.Status(), process_id = Environment.ProcessId, coordinate_system = "physical_pixels", taskbar = new { exists = taskbar != IntPtr.Zero, visible = taskbar != IntPtr.Zero && Native.IsWindowVisible(taskbar), cloaked = taskbar != IntPtr.Zero && Native.IsCloaked(taskbar), integrity = Native.Integrity((int)taskbarPid) }, held_input = "not_supported; every gesture releases its keys/buttons", window_capture = WindowCapture.Supported, screen_capture = true, accessibility = "UIA3 (CUIAutomation8)", session_id = currentSession, diagnostic = args.Flag("diagnostic") ? new { dpi_awareness = Native.GetAwarenessFromDpiAwarenessContext(Native.GetThreadDpiAwarenessContext()), logical_cursor = new { x = logical.X, y = logical.Y }, physical_cursor = new { x = physical.X, y = physical.Y }, clip = new { x = clip.Left, y = clip.Top, width = clip.Width, height = clip.Height }, foreground_app = ProcessName((int)foregroundPid), foreground_class = foregroundClass.ToString(), helper_token = Native.TokenFlags(Environment.ProcessId), shell_token = Native.TokenFlags((int)taskbarPid), job_ui_limits = Native.JobUiLimits() } : null };
             case "cursor_config": case "cursor_status": case "cursor_remove": return CursorOperation(args, operation);
             case "list_displays":
                 return new { displays = Screen.AllScreens.Select(screen => new { id = screen.DeviceName, primary = screen.Primary, bounds = RectangleData(screen.Bounds), work_area = RectangleData(screen.WorkingArea) }).ToArray() };
@@ -66,7 +69,7 @@ internal sealed partial class DesktopService
         {
             case "window_info": return WindowInfo(window);
             case "focus_window":
-                if (!Native.ActivateWindow(window.Handle)) throw new DesktopError("FOCUS_DENIED", "Windows did not grant foreground focus.");
+                if (!Native.ActivateWindow(window.Handle)) throw new DesktopError("FOCUS_DENIED", "Windows did not grant foreground focus.", DescribeWindowBlocker(window));
                 break;
             case "move":
             case "resize":
@@ -81,6 +84,20 @@ internal sealed partial class DesktopService
             case "minimize": Native.ShowWindow(window.Handle, 6); break;
             case "maximize": Native.ShowWindow(window.Handle, 3); break;
             case "restore": Native.ShowWindow(window.Handle, 9); break;
+            case "snap_left":
+            case "snap_right":
+            case "center_window":
+                SnapOrCenterWindow(window, operation, args);
+                break;
+            case "set_topmost":
+                var protectedTop = new[] { "explorer", "sihost", "csrss", "winlogon", "dwm", "lsass", "services", "svchost", "startmenuexperiencehost", "shellexperiencehost", "shellhost", "searchhost" };
+                if (protectedTop.Contains(ProcessName(window.Pid).ToLowerInvariant()) || SurfaceKind(window.Handle, window.Pid) is "taskbar" or "start_menu" || window.Pid == Environment.ProcessId)
+                    throw new DesktopError("PROTECTED_PROCESS", "System shell windows cannot have their topmost state modified.");
+                Native.RequireInputPrivilege(window.Pid);
+                var wantTop = args.Flag("topmost");
+                if (!Native.SetWindowPos(window.Handle, wantTop ? new IntPtr(-1) : new IntPtr(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010))
+                    throw new DesktopError("WINDOW_OPERATION_FAILED", "Windows rejected the topmost state change.");
+                break;
             case "close_window":
             case "close_app":
                 var protectedNames = new[] { "explorer", "sihost", "csrss", "winlogon", "dwm", "lsass", "services", "svchost", "startmenuexperiencehost", "shellexperiencehost", "shellhost", "searchhost" };
@@ -115,12 +132,75 @@ internal sealed partial class DesktopService
     }
     private static object RectangleData(Rectangle rect) => new { x = rect.X, y = rect.Y, width = rect.Width, height = rect.Height };
     private static string ProcessName(int pid) { try { using var process = Process.GetProcessById(pid); return process.ProcessName; } catch { return "unavailable"; } }
+    private static void SnapOrCenterWindow(WindowEntry window, string operation, JsonElement args)
+    {
+        Native.RequireInputPrivilege(window.Pid);
+        Screen? targetScreen = null;
+        if (args.Text("display_id", 200) is string dispId)
+        {
+            targetScreen = Screen.AllScreens.FirstOrDefault(s => string.Equals(s.DeviceName, dispId, StringComparison.OrdinalIgnoreCase))
+                ?? throw new DesktopError("INVALID_ARGUMENT", $"Unknown display_id '{dispId}'. Use list_displays.");
+        }
+        targetScreen ??= Screen.FromHandle(window.Handle);
+        var work = targetScreen.WorkingArea;
+
+        if (Native.IsIconic(window.Handle) || Native.IsZoomed(window.Handle))
+        {
+            Native.ShowWindow(window.Handle, 9);
+            ControlPresentation.Delay(35);
+        }
+        if (!Native.GetWindowRect(window.Handle, out var rawRect))
+            throw new DesktopError("WINDOW_NOT_FOUND", "Window geometry is unavailable.");
+
+        var extFrame = WindowCapture.Bounds(window.Handle);
+        var leftPad = Math.Clamp(extFrame.Left - rawRect.Left, 0, 32);
+        var topPad = Math.Clamp(extFrame.Top - rawRect.Top, 0, 32);
+        var rightPad = Math.Clamp(rawRect.Right - extFrame.Right, 0, 32);
+        var bottomPad = Math.Clamp(rawRect.Bottom - extFrame.Bottom, 0, 32);
+
+        int targetVisX, targetVisY, targetVisW, targetVisH;
+        if (operation == "snap_left")
+        {
+            targetVisX = work.Left;
+            targetVisY = work.Top;
+            targetVisW = work.Width / 2;
+            targetVisH = work.Height;
+        }
+        else if (operation == "snap_right")
+        {
+            var halfW = work.Width / 2;
+            targetVisX = work.Left + halfW;
+            targetVisY = work.Top;
+            targetVisW = work.Width - halfW;
+            targetVisH = work.Height;
+        }
+        else
+        {
+            var curVisW = Math.Max(100, extFrame.Width);
+            var curVisH = Math.Max(80, extFrame.Height);
+            targetVisW = Math.Min(work.Width, args.TryGetProperty("width", out _) ? args.Number("width", curVisW, 100, 8192) : curVisW);
+            targetVisH = Math.Min(work.Height, args.TryGetProperty("height", out _) ? args.Number("height", curVisH, 80, 8192) : curVisH);
+            targetVisX = work.Left + (work.Width - targetVisW) / 2;
+            targetVisY = work.Top + (work.Height - targetVisH) / 2;
+        }
+
+        int finalX = targetVisX - leftPad;
+        int finalY = targetVisY - topPad;
+        int finalW = targetVisW + leftPad + rightPad;
+        int finalH = targetVisH + topPad + bottomPad;
+
+        ControlPresentation.FocusMonitor(work);
+        if (!Native.SetWindowPos(window.Handle, IntPtr.Zero, finalX, finalY, finalW, finalH, 0x0004 | 0x0010))
+            throw new DesktopError("WINDOW_OPERATION_FAILED", "Windows rejected the snap/center geometry change.");
+    }
+
     private static object WindowInfo(WindowEntry window)
     {
         var title = new StringBuilder(1024);
         Native.GetWindowText(window.Handle, title, title.Capacity);
         if (!Native.GetWindowRect(window.Handle, out var rect)) throw new DesktopError("WINDOW_NOT_FOUND", "Window disappeared while reading its geometry.");
-        return new { id = window.Id, pid = window.Pid, title = Trim(title.ToString(), 200), bounds = new { x = rect.Left, y = rect.Top, width = rect.Width, height = rect.Height }, minimized = Native.IsIconic(window.Handle), maximized = Native.IsZoomed(window.Handle), foreground = Native.GetForegroundWindow() == window.Handle };
+        var topmost = (Native.GetWindowLong(window.Handle, -20) & 0x00000008) != 0;
+        return new { id = window.Id, pid = window.Pid, title = Trim(title.ToString(), 200), bounds = new { x = rect.Left, y = rect.Top, width = rect.Width, height = rect.Height }, minimized = Native.IsIconic(window.Handle), maximized = Native.IsZoomed(window.Handle), topmost, foreground = Native.GetForegroundWindow() == window.Handle };
     }
     private object Launch(JsonElement args)
     {
@@ -163,19 +243,50 @@ internal sealed partial class DesktopService
             start.ArgumentList.Add("--remote-debugging-port=" + debugPort);
             start.ArgumentList.Add("--user-data-dir=" + args.Text("profile_dir", 2048));
         }
+        var stem = Path.GetFileNameWithoutExtension(executable);
+        HashSet<IntPtr>? preHandles = null;
+        if (args.Flag("activate") && debugPort == null)
+        {
+            _ = ListWindows(JsonSerializer.SerializeToElement(new { limit = 60 }));
+            preHandles = windows.Values.Where(ValidWindow).Select(w => w.Handle).ToHashSet();
+        }
         using var process = Native.LaunchApplication(start);
         if (debugPort != null) return VerifyCdp(process, debugPort.Value, args);
         if (args.Flag("activate"))
         {
             var timer = Stopwatch.StartNew();
+            var budget = args.Number("timeout_ms", 6000, 100, 8000);
+            long? exitedAt = null;
             do
             {
-                _ = ListWindows(JsonSerializer.SerializeToElement(new { query = Path.GetFileNameWithoutExtension(executable), limit = 60 }));
+                _ = ListWindows(JsonSerializer.SerializeToElement(new { limit = 60 }));
                 var candidate = windows.Values.FirstOrDefault(entry => entry.Pid == process.Id && ValidWindow(entry) && Native.IsWindowVisible(entry.Handle));
-                if (candidate != null && Native.ActivateWindow(candidate.Handle)) return new { delivery = "sent", pid = process.Id, verification = "passed", window = WindowInfo(candidate) };
-                if (process.HasExited) break;
+                if (candidate != null && Native.ActivateWindow(candidate.Handle))
+                    return new { delivery = "sent", pid = process.Id, verification = "passed", window = WindowInfo(candidate) };
+
+                if (process.HasExited)
+                {
+                    exitedAt ??= timer.ElapsedMilliseconds;
+                    // Windows 11 MSIX/UWP stubs (e.g. calc.exe, mspaint.exe) exit after delegating to ApplicationFrameHost or a single-instance host.
+                    var delegated = windows.Values.FirstOrDefault(entry =>
+                    {
+                        if (preHandles != null && preHandles.Contains(entry.Handle)) return false;
+                        if (!ValidWindow(entry) || !Native.IsWindowVisible(entry.Handle) || Native.IsCloaked(entry.Handle)) return false;
+                        var tBuf = new StringBuilder(512);
+                        Native.GetWindowText(entry.Handle, tBuf, tBuf.Capacity);
+                        var wTitle = tBuf.ToString();
+                        var pName = ProcessName(entry.Pid);
+                        return MatchesLoose(wTitle, stem) || MatchesLoose(pName, stem)
+                            || (stem.Equals("calc", StringComparison.OrdinalIgnoreCase) && MatchesLoose(wTitle, "Calculator"))
+                            || (stem.Equals("mspaint", StringComparison.OrdinalIgnoreCase) && MatchesLoose(wTitle, "Paint"));
+                    });
+                    if (delegated != null && Native.ActivateWindow(delegated.Handle))
+                        return new { delivery = "sent", pid = process.Id, delegated_pid = delegated.Pid, verification = "passed", window = WindowInfo(delegated) };
+
+                    if (timer.ElapsedMilliseconds - exitedAt.Value >= Math.Min(budget, 1400)) break;
+                }
                 ControlPresentation.Delay(60);
-            } while (timer.ElapsedMilliseconds < args.Number("timeout_ms", 6000, 100, 8000));
+            } while (timer.ElapsedMilliseconds < budget);
             return new { delivery = "sent", pid = process.Id, verification = "failed", reason = "A foreground window of the launched process was not observed. Inspect before launching again." };
         }
         return new { delivery = "sent", pid = process.Id, verification = "not_requested", note = "Use desktop_windows or wait for a matching window. A launcher process can exit before its application opens." };

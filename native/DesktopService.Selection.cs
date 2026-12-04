@@ -28,6 +28,12 @@ internal sealed partial class DesktopService
         // Retain the same generation/runtime/ancestry checks used by all ref actions.
         var guarded = Resolve(AddRef(target.Window, chosen));
         ControlPresentation.Check();
+        var chosenRect = guarded.Element.Current.BoundingRectangle;
+        if (!chosenRect.IsEmpty && chosenRect.Width > 0 && chosenRect.Height > 0)
+        {
+            CursorOverlay.Highlight(chosenRect, false, true, true, PresentationTheme.ActionCaption("đang chọn", option));
+            if (CursorOverlay.WaitBeforeAction()) guarded = Resolve(guarded.Ref);
+        }
         if (guarded.Element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var selection)) ((SelectionItemPattern)selection).Select();
         else if (!guarded.Element.Current.IsOffscreen && guarded.Element.TryGetCurrentPattern(InvokePattern.Pattern, out var invoke)) ((InvokePattern)invoke).Invoke();
         else throw new DesktopError("ACTION_UNSUPPORTED", "The selected option no longer exposes a selection action.");

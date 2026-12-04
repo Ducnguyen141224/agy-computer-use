@@ -22,7 +22,7 @@ internal static partial class Native
         for (var depth = 0; window != IntPtr.Zero && depth < 20; depth++, window = GetOwnedWindow(window, 4)) if (window == foreground) return true;
         return false;
     }
-    internal static void PositionPointer(int x, int y)
+    internal static void PositionPointer(int x, int y, bool immediate = false)
     {
         if (GetClipCursor(out var clip) && (x < clip.Left || x >= clip.Right || y < clip.Top || y >= clip.Bottom)) throw new DesktopError("INPUT_CLIPPED", "The requested point is outside the current OS cursor clip. No click was sent.");
         var left = GetSystemMetrics(76); var top = GetSystemMetrics(77);
@@ -32,7 +32,7 @@ internal static partial class Native
         // hit testing must receive the movement before the subsequent button event.
         Send([new() { Type = 0, Data = new() { Mouse = new() { X = (int)Math.Clamp(((long)x - left) * 65536 / width + 32768 / width, 0, 65535), Y = (int)Math.Clamp(((long)y - top) * 65536 / height + 32768 / height, 0, 65535), Flags = 0xC001 } } }]);
         if (!GetPhysicalCursorPos(out var actual) || Math.Abs(actual.X - x) > 1 || Math.Abs(actual.Y - y) > 1) throw new DesktopError("INPUT_POSITION_CHANGED", "The physical pointer did not reach the requested point. No click was sent.");
-        CursorOverlay.Pointer(x, y);
+        CursorOverlay.Pointer(x, y, false, immediate);
     }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern int GetClassName(IntPtr hwnd, StringBuilder result, int max);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern IntPtr FindWindow(string className, string? title);
@@ -215,29 +215,30 @@ internal static partial class Native
     {
         if (button is not ("left" or "right" or "middle") || count is < 1 or > 3) throw new DesktopError("INVALID_ARGUMENT", "Invalid mouse button or click count.");
         RequireReleasedModifiers();
-        PositionPointer(x, y);
-        CursorOverlay.Pointer(x, y, true);
-        ControlPresentation.Delay(20);
+        PositionPointer(x, y, immediate: true);
+        ControlPresentation.Delay(16);
         var down = button == "left" ? 2u : button == "right" ? 8u : 0x20u;
         var up = down * 2;
         for (var index = 0; index < count; index++)
         {
-            try { Send([MouseEvent(down)]); ControlPresentation.Delay(35); }
+            CursorOverlay.Pointer(x, y, pulse: true, immediate: true);
+            try { Send([MouseEvent(down)]); ControlPresentation.Delay(32); }
             finally { SendInput(1, [MouseEvent(up)], Marshal.SizeOf<Input>()); }
-            if (index + 1 < count) ControlPresentation.Delay((int)Math.Clamp(GetDoubleClickTime() / 4, 20, 70));
+            if (index + 1 < count) ControlPresentation.Delay((int)Math.Clamp(GetDoubleClickTime() / 4, 24, 70));
         }
     }
     internal static void WheelAt(int x, int y, int vertical, int horizontal)
     {
         RequireReleasedModifiers();
-        PositionPointer(x, y);
+        PositionPointer(x, y, immediate: true);
         if (vertical != 0) Send([MouseEvent(0x0800, unchecked((uint)vertical))]);
         if (horizontal != 0) Send([MouseEvent(0x1000, unchecked((uint)horizontal))]);
     }
     internal static void DragBetween(Point from, Point to, int durationMs, Func<bool> stillTarget, int dropDelayMs = 500)
     {
         RequireReleasedModifiers();
-        PositionPointer(from.X, from.Y);
+        PositionPointer(from.X, from.Y, immediate: true);
+        CursorOverlay.Pointer(from.X, from.Y, pulse: true, immediate: true);
         try
         {
             Send([MouseEvent(2)]);
@@ -247,7 +248,7 @@ internal static partial class Native
                 if (!stillTarget()) throw new DesktopError("FOCUS_CHANGED", "Focus changed during drag; the button was released. Read current UI.");
                 var x = from.X + (to.X - from.X) * step / steps;
                 var y = from.Y + (to.Y - from.Y) * step / steps;
-                PositionPointer(x, y);
+                PositionPointer(x, y, immediate: true);
                 ControlPresentation.Delay(Math.Max(1, durationMs / steps));
             }
             var dwell = System.Diagnostics.Stopwatch.StartNew();
@@ -256,6 +257,7 @@ internal static partial class Native
                 if (!stillTarget()) throw new DesktopError("FOCUS_CHANGED", "The drag context changed over the destination; the button was released.");
                 ControlPresentation.Delay(20);
             }
+            CursorOverlay.Pointer(to.X, to.Y, pulse: true, immediate: true);
         }
         finally { SendInput(1, [MouseEvent(4)], Marshal.SizeOf<Input>()); }
     }

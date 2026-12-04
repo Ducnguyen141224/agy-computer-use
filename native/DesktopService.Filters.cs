@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Windows.Automation;
 
@@ -7,11 +9,43 @@ internal sealed partial class DesktopService
 {
     private static string NormalizeRole(string role) => role.Trim().ToLowerInvariant() switch
     {
-        "textbox" or "textfield" or "textarea" or "searchfield" => "edit",
-        "link" => "hyperlink", "check_box" => "checkbox", "combo_box" => "combobox",
-        "list_item" => "listitem", "menu_item" => "menuitem", "radio_button" => "radiobutton",
-        "tab_item" => "tabitem", "tree_item" => "treeitem", var other => other
+        "textbox" or "textfield" or "textarea" or "searchfield" or "input" => "edit",
+        "link" => "hyperlink", "check_box" => "checkbox", "combo_box" or "dropdown" or "select" => "combobox",
+        "list_item" => "listitem", "menu_item" => "menuitem", "radio_button" or "radio" => "radiobutton",
+        "tab_item" => "tabitem", "tree_item" => "treeitem", "statictext" => "text", "img" => "image", var other => other
     };
+
+    internal static string FoldSearchText(string? input)
+    {
+        if (string.IsNullOrEmpty(input)) return "";
+        var decomposed = input.Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(decomposed.Length);
+        var inSpace = true;
+        foreach (var ch in decomposed)
+        {
+            var cat = CharUnicodeInfo.GetUnicodeCategory(ch);
+            if (cat == UnicodeCategory.NonSpacingMark) continue;
+            if (char.IsWhiteSpace(ch))
+            {
+                if (!inSpace) { sb.Append(' '); inSpace = true; }
+                continue;
+            }
+            inSpace = false;
+            sb.Append(ch is 'đ' or 'Đ' ? 'd' : char.ToLowerInvariant(ch));
+        }
+        if (sb.Length > 0 && sb[^1] == ' ') sb.Length--;
+        return sb.ToString();
+    }
+
+    internal static bool MatchesLoose(string? actual, string? expected)
+    {
+        if (string.IsNullOrEmpty(expected)) return true;
+        if (string.IsNullOrEmpty(actual)) return false;
+        if (actual.Contains(expected, StringComparison.OrdinalIgnoreCase)) return true;
+        var foldedExpected = FoldSearchText(expected);
+        if (foldedExpected.Length == 0) return true;
+        return FoldSearchText(actual).Contains(foldedExpected, StringComparison.Ordinal);
+    }
     private static object? NativeProperty(AutomationElement element, int property) => AutomationElement.Call(() => element.NativeElement.GetCurrentPropertyValueEx(property, 1));
     private static bool? NativeBoolean(AutomationElement element, int property) => NativeProperty(element, property) is bool value ? value : null;
     private static bool? LegacyState(AutomationElement element, uint mask)
@@ -55,7 +89,7 @@ internal sealed partial class DesktopService
     }
     private static bool ExtraFilters(AutomationElement element, JsonElement args, bool exact, ref bool complete)
     {
-        bool Match(string value, string expected) => exact ? value.Equals(expected, StringComparison.OrdinalIgnoreCase) : value.Contains(expected, StringComparison.OrdinalIgnoreCase);
+        bool Match(string value, string expected) => exact ? value.Equals(expected, StringComparison.OrdinalIgnoreCase) : MatchesLoose(value, expected);
         if (args.Text("automation_id") is string id && !element.Current.AutomationId.Equals(id, StringComparison.Ordinal)) return false;
         if (args.Text("class_name") is string className && !element.Current.ClassName.Equals(className, StringComparison.OrdinalIgnoreCase)) return false;
         if (args.Text("description") is string description)

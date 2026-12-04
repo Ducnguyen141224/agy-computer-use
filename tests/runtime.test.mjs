@@ -150,3 +150,140 @@ test('desktop_run exposes browser.* in browser scope while blocking desktop.* an
     assert.equal(blockedLifecycle.data.execution_status, 'failed');
   } finally { controller.close(); }
 });
+
+test('QuickJS v1.1 smart helpers support Vietnamese diacritic folding, ranked selection, shorthands, and error.details', async () => {
+  const calls = [];
+  const runtime = new WorkflowRuntime();
+  try {
+    const res = await runtime.run(`
+      const obs = {
+        complete: true,
+        items: [
+          { ref: '@1:1', role: 'button', name: 'Tìm kiếm nâng cao', offscreen: true },
+          { ref: '@1:2', role: 'button', name: 'Đóng cửa sổ', enabled: false },
+          { ref: '@1:3', role: 'button', name: 'Tìm kiếm' },
+          { ref: '@1:4', role: 'edit', name: 'Họ và tên', value: '' }
+        ]
+      };
+      const bestSearch = desktop.best(obs, { role: 'button', name: 'tim kiem' });
+      const exactField = desktop.one(obs, { role: 'textbox', name: 'ho va ten', exact: false });
+      desktop.fill(exactField, 'Nguyễn Đức');
+      desktop.click(bestSearch);
+      desktop.press('w-100-1-1', 'Enter');
+
+      const bSnap = {
+        items: [
+          { ref: 'b10', role: 'button', name: 'Đăng bài' },
+          { ref: 'b11', role: 'textbox', name: 'Bạn đang nghĩ gì?' }
+        ]
+      };
+      const postBtn = browser.one(bSnap, { role: 'button', name: 'dang bai', exact: false });
+      browser.fill('tab-1', bSnap.items[1], 'Xin chào');
+      browser.clear('tab-1', 'b11');
+      browser.press('tab-1', 'Escape');
+      browser.click('tab-1', postBtn);
+
+      let caughtDetails = null;
+      try {
+        desktop.act({ action: 'click', ref: '@stale' });
+      } catch (err) {
+        caughtDetails = err.details;
+      }
+      return {
+        folded: desktop.fold('  Đóng   Cửa\\nSổ  '),
+        bestRef: bestSearch.ref,
+        fieldRef: exactField.ref,
+        postRef: postBtn.ref,
+        rebindRef: caughtDetails?.rebind_candidates?.[0]?.ref ?? null
+      };
+    `, {
+      timeout_ms: 4000,
+      dispatch: async (method, json) => {
+        const args = JSON.parse(json);
+        calls.push({ method, args });
+        if (method === 'act' && args.ref === '@stale') {
+          return { ok: false, error: { code: 'STALE_REF', message: 'Stale', details: { delivery: 'not_sent', rebind_candidates: [{ ref: '@1:99', role: 'button', name: 'Tìm kiếm' }] } } };
+        }
+        return { ok: true, data: { delivery: 'sent', verification: 'passed' } };
+      }
+    });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(res.value, {
+      folded: 'dong cua so',
+      bestRef: '@1:3',
+      fieldRef: '@1:4',
+      postRef: 'b10',
+      rebindRef: '@1:99'
+    });
+    assert.equal(calls[0].args.action, 'set_value');
+    assert.deepEqual(calls[0].args.expect, { property: 'value', equals: 'Nguyễn Đức' });
+    assert.equal(calls[2].args.window_id, 'w-100-1-1');
+    assert.equal(calls[4].args.action, 'clear');
+    assert.deepEqual(calls[5].args.locator, { selector: 'body' });
+  } finally {
+    runtime.close();
+  }
+});
+
+test('v1.2 OCR recovery reads, TaskContext reconciliation, and QuickJS OCR/snap/fillForm helpers work cleanly', async () => {
+  const context = new TaskContext();
+  context.uncertain('act', { action: 'click_ocr', window_id: 'w1', text: 'Run' }, 'TIMEOUT');
+  context.record('read', { operation: 'ocr', window_id: 'w1' }, { ok: true, data: { text: 'Canvas Ready', source: 'windows_ocr', window_id: 'w1' } });
+  assert.equal(context.command({ operation: 'reconcile', recovery_note: 'Verified via zero-token Windows OCR' }, 'default').unresolved_action, null);
+
+  const stopCalls = [];
+  const bridge = {
+    generation: 1, child: {}, userStopped: true,
+    async request(method, args) { stopCalls.push([method, args.operation]); return { ok: true, data: { text: 'OCR ok', source: 'windows_ocr' } }; },
+    close() {}
+  };
+  const controller = new DesktopController(bridge);
+  try {
+    const ocrReply = await controller.request('desktop_read', { operation: 'ocr', window_id: 'w-1-1-1' });
+    assert.equal(ocrReply.ok, true);
+    assert.deepEqual(stopCalls, [['read', 'ocr']]);
+  } finally {
+    controller.close();
+  }
+
+  const calls = [];
+  const runtime = new WorkflowRuntime();
+  try {
+    const res = await runtime.run(`
+      const ocrSnap = desktop.ocr('w-10-1-1', { language: 'auto' });
+      desktop.clickText('w-10-1-1', 'CANVAS RUN', { exact: true });
+      desktop.snap('w-10-1-1', 'right');
+      desktop.waitFor({ window_id: 'w-10-1-1', text: 'Done', source: 'ocr' });
+      const dForm = desktop.fillForm({
+        complete: true,
+        items: [
+          { ref: '@1:10', role: 'edit', name: 'Họ tên' },
+          { ref: '@1:11', role: 'edit', name: 'Email' }
+        ]
+      }, { 'ho ten': 'Nguyễn Đức', Email: 'duc@example.com' });
+
+      const bOcr = browser.ocr('tab-9');
+      browser.clickText('tab-9', 'CANVAS RUN');
+      const bForm = browser.fillForm('tab-9', { 'tên đăng nhập': 'ducnguyen' });
+      return { dText: ocrSnap.text, bText: bOcr.text, dCount: dForm.count, bCount: bForm.count };
+    `, {
+      timeout_ms: 4000,
+      dispatch: async (method, json) => {
+        const args = JSON.parse(json);
+        calls.push({ method, args });
+        if (method === 'read' && args.operation === 'ocr') return { ok: true, data: { text: 'Desktop OCR', source: 'windows_ocr' } };
+        if (method === 'browser:read' && args.operation === 'ocr') return { ok: true, data: { text: 'Browser OCR', source: 'windows_ocr' } };
+        if (method === 'browser:read' && args.operation === 'snapshot') return { ok: true, data: { items: [{ ref: 'b1', role: 'textbox', name: 'Tên đăng nhập' }] } };
+        return { ok: true, data: { delivery: 'sent', verification: 'passed' } };
+      }
+    });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(res.value, { dText: 'Desktop OCR', bText: 'Browser OCR', dCount: 2, bCount: 1 });
+    assert.equal(calls[0].args.operation, 'ocr');
+    assert.equal(calls[1].args.action, 'click_ocr');
+    assert.equal(calls[2].args.operation, 'snap_right');
+    assert.equal(calls[3].args.operation, 'ocr_wait');
+  } finally {
+    runtime.close();
+  }
+});

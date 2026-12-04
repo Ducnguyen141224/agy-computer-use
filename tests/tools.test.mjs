@@ -86,3 +86,56 @@ test('desktop click_mark, auto_scroll, observe_after, and annotate capture contr
   validateCall(capture, { window_id: 'w', annotate: true, max_marks: 25 });
   assert.throws(() => validateCall(capture, { display_id: '\\\\.\\DISPLAY1', annotate: true }));
 });
+
+test('window-scoped keyboard input and desktop_find interactive_only default align with native execution', () => {
+  const act = tools.find(tool => tool.name === 'desktop_act');
+  const find = tools.find(tool => tool.name === 'desktop_find');
+  validateCall(act, { action: 'type_text', window_id: 'w', text: 'hello canvas' });
+  validateCall(act, { action: 'press_key', window_id: 'w', key: 'Enter' });
+  assert.throws(() => validateCall(act, { action: 'type_text', text: 'missing target' }));
+  assert.throws(() => validateCall(act, { action: 'press_key', key: 'Enter' }));
+  assert.equal(find.inputSchema.properties.interactive_only.default, false);
+});
+
+test('v1.2 local Windows OCR, click_ocr, hybrid capture, ocr_wait, and window tiling contracts validate strictly', () => {
+  assert.equal(tools.length, 20);
+  const read = tools.find(tool => tool.name === 'desktop_read');
+  const act = tools.find(tool => tool.name === 'desktop_act');
+  const capture = tools.find(tool => tool.name === 'desktop_capture');
+  const query = tools.find(tool => tool.name === 'desktop_query');
+  const system = tools.find(tool => tool.name === 'desktop_system');
+
+  validateCall(read, { operation: 'ocr', window_id: 'w', granularity: 'word', language: 'auto', max_marks: 80, region: { x: 0, y: 0, width: 200, height: 100 } });
+  validateCall(read, { operation: 'ocr', root_ref: '@canvas' });
+  for (const bad of [
+    { operation: 'ocr' },
+    { operation: 'ocr', window_id: 'w', reader_id: 'r' },
+    { operation: 'snapshot', window_id: 'w', granularity: 'word' },
+    { operation: 'snapshot', window_id: 'w', max_marks: 20 }
+  ]) assert.throws(() => validateCall(read, bad));
+
+  validateCall(act, { action: 'click_ocr', window_id: 'w', text: 'Save Changes', exact: false, index: 1, observe_after: 'diff' });
+  validateCall(act, { action: 'click_ocr', window_id: 'w', capture_id: 'c1', text: 'OK' });
+  for (const bad of [
+    { action: 'click_ocr', window_id: 'w' },
+    { action: 'click_ocr', ref: '@r', text: 'OK' },
+    { action: 'click', ref: '@r', index: 0 },
+    { action: 'click', ref: '@r', language: 'en-US' }
+  ]) assert.throws(() => validateCall(act, bad));
+
+  validateCall(capture, { window_id: 'w', annotate: true, include_ocr: true, language: 'auto', max_marks: 40 });
+  assert.throws(() => validateCall(capture, { window_id: 'w', include_ocr: true }));
+  assert.throws(() => validateCall(capture, { window_id: 'w', language: 'en-US' }));
+
+  validateCall(query, { operation: 'ocr_wait', window_id: 'w', text: 'Ready', exact: false, language: 'auto' });
+  validateCall(query, { operation: 'text_wait', window_id: 'w', text: 'Ready', source: 'ocr' });
+  assert.throws(() => validateCall(query, { operation: 'ocr_wait', text: 'Ready' }));
+  assert.throws(() => validateCall(query, { operation: 'get', ref: '@r', source: 'ocr' }));
+
+  validateCall(system, { operation: 'snap_left', window_id: 'w' });
+  validateCall(system, { operation: 'snap_right', window_id: 'w', display_id: '\\\\.\\DISPLAY1' });
+  validateCall(system, { operation: 'center_window', window_id: 'w', width: 900, height: 650 });
+  validateCall(system, { operation: 'set_topmost', window_id: 'w', topmost: true });
+  assert.throws(() => validateCall(system, { operation: 'set_topmost', window_id: 'w' }));
+  assert.throws(() => validateCall(system, { operation: 'snap_left', window_id: 'w', topmost: true }));
+});

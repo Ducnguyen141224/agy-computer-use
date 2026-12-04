@@ -73,6 +73,20 @@ try {
   const checkedWait = await call('browser_wait', { tab_id: tab.tab_id, condition: 'checked', locator: { selector: '#check' }, equals: true, timeout_ms: 2000 });
   check(checkedWait.verification === 'passed', `browser_act click_mark clicked checkbox mark #${checkMark.mark} cleanly`);
 
+  // 3b. Real v1.0 right_click, non-consuming mouse_move, and mouse_wheel
+  await call('browser_act', { tab_id: tab.tab_id, action: 'right_click', locator: { selector: '#pad' } });
+  const ctxWait = await call('browser_wait', { tab_id: tab.tab_id, condition: 'text', locator: { selector: '#pad' }, equals: 'Context received', timeout_ms: 2000 });
+  check(ctxWait.verification === 'passed', 'browser_act right_click triggered real DOM contextmenu handler');
+  const padShot = await call('browser_capture', { tab_id: tab.tab_id });
+  const padBox = (await call('browser_read', { tab_id: tab.tab_id, operation: 'snapshot', include_text: false })).items.find(i => i.name === 'Context received' || i.name === 'Point pad').bounds;
+  await call('browser_act', { tab_id: tab.tab_id, action: 'mouse_move', capture_id: padShot.capture_id, x: padBox.x + 12, y: padBox.y + 12 });
+  await call('browser_act', { tab_id: tab.tab_id, action: 'click_point', capture_id: padShot.capture_id, x: padBox.x + 12, y: padBox.y + 12 });
+  const ptWait = await call('browser_wait', { tab_id: tab.tab_id, condition: 'text', locator: { selector: '#pad' }, equals: 'Point received', timeout_ms: 2000 });
+  check(ptWait.verification === 'passed', 'browser_act mouse_move did not consume capture_id before click_point');
+  const wheeled = await call('browser_act', { tab_id: tab.tab_id, action: 'mouse_wheel', delta_y: 360, observe_after: 'snapshot', settle_ms: 80 });
+  check(wheeled.delivery === 'sent' && wheeled.observation?.scroll?.y > 0, `browser_act mouse_wheel scrolled real page to y=${wheeled.observation?.scroll?.y}`);
+  await call('browser_act', { tab_id: tab.tab_id, action: 'mouse_wheel', direction: 'up', pixels: 400 });
+
   // 4. Unified desktop_run using browser.* synchronous QuickJS APIs + desktop isolation check
   const wf = await call('desktop_run', {
     code: `
@@ -103,6 +117,49 @@ try {
   check(resumed.handoff_resumed === true && resumed.handoff === null, 'resume_handoff restores control');
   const staleAfterHandoff = await call('browser_act', { tab_id: tab.tab_id, action: 'click', ref: oldRef }, true);
   check(staleAfterHandoff.error?.code === 'STALE_BROWSER_REF', 'pre-handoff refs are invalidated on resume_handoff');
+
+  // 5b. v1.1 Smart SPA: rich contenteditable wrapper (fill/multiline/clear), Vietnamese diacritic locator, candidate refs, and 5-point SoM occlusion filtering
+  await call('browser_tabs', { operation: 'navigate', tab_id: tab.tab_id, url: `${fixture.url}/v11` });
+  const v11Snap = await call('browser_read', { tab_id: tab.tab_id, operation: 'snapshot', include_text: false });
+  const composer = v11Snap.items.find(i => i.role === 'textbox' && i.name === 'Bạn đang nghĩ gì?');
+  const coveredItem = v11Snap.items.find(i => i.name === 'Nút bị che');
+  check(composer && composer.value === '', 'contenteditable wrapper exposes aria-placeholder name and strips zero-width sentinel');
+  check(coveredItem?.occluded === true, '5-point hit-test flags button behind sticky header as occluded:true in snapshot');
+
+  const v11Shot = await call('browser_capture', { tab_id: tab.tab_id, annotate: true, max_marks: 30 });
+  check(!v11Shot.marks.some(m => m.name === 'Nút bị che') && v11Shot.marks.some(m => m.name === 'Đăng bài viết'), 'annotated Set-of-Marks omits occluded button behind sticky header while marking visible controls');
+
+  await call('browser_act', { tab_id: tab.tab_id, action: 'fill', ref: composer.ref, text: 'Dòng 1\nDòng 2' });
+  const postAct = await call('browser_act', {
+    tab_id: tab.tab_id,
+    action: 'click',
+    locator: { role: 'button', name: 'dang bai viet', exact: false },
+    observe_after: 'diff'
+  });
+  const outChanged = [...(postAct.observation?.added ?? []), ...(postAct.observation?.changed ?? [])].find(i => i.role === 'status');
+  check(outChanged?.value === 'Đã đăng: Dòng 1\nDòng 2', 'diacritic-insensitive locator clicked "Đăng bài viết" and MutationObserver+rAF caught async 35ms status update in 1 call');
+
+  await call('browser_act', { tab_id: tab.tab_id, action: 'clear', ref: composer.ref });
+  const clearedComposer = (await call('browser_read', { tab_id: tab.tab_id, operation: 'snapshot', include_text: false })).items.find(i => i.name === 'Bạn đang nghĩ gì?');
+  check(clearedComposer?.value === '', 'browser_act clear emptied rich contenteditable composer cleanly');
+
+  const ambig = await call('browser_act', { tab_id: tab.tab_id, action: 'click', locator: { role: 'button', name: 'nut trung', exact: false } }, true);
+  check(ambig.error?.code === 'AMBIGUOUS_TARGET' && ambig.error?.details?.candidates?.length === 2, 'AMBIGUOUS_TARGET returns live guarded candidate refs in error.details.candidates');
+  await call('browser_act', { tab_id: tab.tab_id, action: 'click', ref: ambig.error.details.candidates[1].ref });
+  const pickedWait = await call('browser_wait', { tab_id: tab.tab_id, condition: 'text', locator: { role: 'button', name: 'Đã chọn 2' }, equals: 'Đã chọn 2', timeout_ms: 2000 });
+  check(pickedWait.verification === 'passed', 'clicking error.details.candidates[1].ref succeeded immediately without extra browser_read');
+
+  // 5c. v1.2 Local Windows OCR on pure-pixel HTML5 <canvas> (zero DOM text, zero image tokens) + click_ocr
+  const domTextBefore = await call('browser_read', { tab_id: tab.tab_id, operation: 'text' });
+  check(!domTextBefore.text.includes('CANVAS RUN'), 'HTML5 <canvas> button text is completely invisible to DOM text extraction');
+  const cvOcr = await call('browser_read', { tab_id: tab.tab_id, operation: 'ocr' });
+  check(cvOcr.source === 'windows_ocr' && cvOcr.image_count === 0 && cvOcr.images.length === 0 && cvOcr.text.toUpperCase().includes('CANVAS RUN'),
+    `browser_read(operation:'ocr') recognized pure-pixel <canvas> 'CANVAS RUN' in ${cvOcr.ocr_ms}ms with 0 image tokens`);
+  const cvWait = await call('browser_wait', { tab_id: tab.tab_id, condition: 'ocr_text', equals: 'CANVAS RUN', exact: false, timeout_ms: 3000 });
+  check(cvWait.verification === 'passed', 'browser_wait(condition:"ocr_text") matched pure-pixel <canvas> text');
+  await call('browser_act', { tab_id: tab.tab_id, action: 'click_ocr', capture_id: cvOcr.capture_id, text: 'CANVAS RUN', exact: false });
+  const cvClicked = await call('browser_wait', { tab_id: tab.tab_id, condition: 'text', locator: { selector: '#cv-out' }, equals: 'Canvas clicked!', timeout_ms: 2500 });
+  check(cvClicked.verification === 'passed', 'browser_act(action:"click_ocr") clicked pure-pixel <canvas> button via cached OCR coordinates');
 
   await call('browser_session', { operation: 'end' });
 

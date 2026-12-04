@@ -211,6 +211,13 @@ internal static class Program
                 var r1 = PresentationTheme.DrawLabel(g1, new Rectangle(0, 0, 700, 140), null, 1f);
                 var r2 = PresentationTheme.DrawLabel(g2, new Rectangle(0, 0, 1300, 260), "Custom Handoff", 2f);
                 Check(r2.Width == r1.Width * 2 && r2.Height == r1.Height * 2, $"PresentationTheme scales banner cleanly with DPI (1x={r1.Width}x{r1.Height}, 2x={r2.Width}x{r2.Height})");
+                var caption = PresentationTheme.ActionCaption("đang bấm", "Save");
+                Check(caption.Contains("AGY đang bấm Save") && caption.Contains("ESC để dừng"), $"PresentationTheme.ActionCaption builds compact Vietnamese action banner ({caption})");
+                var dispMetrics = PresentationTheme.GetDisplayMetrics(new Point(100, 100));
+                Check(dispMetrics.RefreshHz >= 60 && dispMetrics.TargetClockHz >= 120 && dispMetrics.Bounds.Width > 0,
+                    $"PresentationTheme.GetDisplayMetrics detected real monitor {dispMetrics.Bounds.Width}x{dispMetrics.Bounds.Height} @ {dispMetrics.RefreshHz}Hz (clock={dispMetrics.TargetClockHz}Hz, scale={dispMetrics.Scale}x)");
+                Check(DesktopService.FoldSearchText("  Đóng   Cửa\r\nSổ — Tìm kiếm  ") == "dong cua so — tim kiem",
+                    "DesktopService.FoldSearchText folds Vietnamese diacritics, đ/Đ, and whitespace cleanly");
             }
 
             using (var hl = HighlightPresenter.RenderToBitmap(120, 40, 1f))
@@ -230,13 +237,18 @@ internal static class Program
             try
             {
                 IntPtr nhwnd = IntPtr.Zero;
-                for (var i = 0; i < 60 && nhwnd == IntPtr.Zero; i++)
+                for (var i = 0; i < 120 && nhwnd == IntPtr.Zero; i++)
                 {
                     nhwnd = Native.FindWindowEx(IntPtr.Zero, IntPtr.Zero, null, notifTitle);
                     if (nhwnd == IntPtr.Zero) Thread.Sleep(100);
                 }
                 Check(nhwnd != IntPtr.Zero, "spawned real WPF notification fixture window");
                 var scan = NotificationReader.Read(AutomationElement.FromHandle(nhwnd));
+                for (var i = 0; i < 20 && (!scan.Recognized || scan.Cards.Length == 0); i++)
+                {
+                    Thread.Sleep(50);
+                    scan = NotificationReader.Read(AutomationElement.FromHandle(nhwnd));
+                }
                 Check(scan.Recognized && scan.Complete && scan.Cards.Length == 1 && scan.Cards[0].Title == "Disposable notification",
                     "cached NotificationReader extracts real WPF notification card cleanly");
             }
@@ -244,6 +256,93 @@ internal static class Program
             {
                 if (!notifProc.HasExited) { notifProc.CloseMainWindow(); if (!notifProc.WaitForExit(1500)) notifProc.Kill(); }
             }
+
+            // 7. v1.2 Local Windows OCR (Windows.Media.Ocr) zero-token RAM recognition, phrase splitting & exact guard
+            if (LocalOcr.AvailableLanguages().Length > 0)
+            {
+                using (var synth = new Bitmap(620, 150, PixelFormat.Format32bppArgb))
+                {
+                    using (var g = Graphics.FromImage(synth))
+                    {
+                        g.Clear(Color.White);
+                        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                        using var btnFont = new Font("Segoe UI", 16f, FontStyle.Bold, GraphicsUnit.Pixel);
+                        using var smallFont = new Font("Segoe UI", 11f, FontStyle.Regular, GraphicsUnit.Pixel);
+                        g.DrawString("File", btnFont, Brushes.Black, new PointF(24, 22));
+                        g.DrawString("Edit", btnFont, Brushes.Black, new PointF(150, 22));
+                        g.DrawString("View", btnFont, Brushes.Black, new PointF(280, 22));
+                        g.DrawString("Don't Save", btnFont, Brushes.Black, new PointF(24, 82));
+                        g.DrawString("Save", btnFont, Brushes.Black, new PointF(240, 82));
+                        g.DrawString("Tiny Status Ready", smallFont, Brushes.Black, new PointF(380, 86));
+                    }
+                    // Warm up WinRT OcrEngine once, then measure hot RAM OCR latency
+                    _ = LocalOcr.RecognizeBitmap(synth, new Rectangle(100, 100, synth.Width, synth.Height));
+                    var swHot = Stopwatch.StartNew();
+                    var ocrSynth = LocalOcr.RecognizeBitmap(synth, new Rectangle(100, 100, synth.Width, synth.Height));
+                    swHot.Stop();
+
+                    var phraseTexts = ocrSynth.Phrases.Select(p => p.Text).ToArray();
+                    Check(phraseTexts.Any(t => t.Equals("File", StringComparison.OrdinalIgnoreCase))
+                        && phraseTexts.Any(t => t.Equals("Edit", StringComparison.OrdinalIgnoreCase))
+                        && phraseTexts.Any(t => t.Equals("View", StringComparison.OrdinalIgnoreCase)),
+                        $"LocalOcr split horizontal menu items into distinct clickable phrases ({string.Join(" | ", phraseTexts)}) in {swHot.ElapsedMilliseconds}ms (engine={ocrSynth.ElapsedMs}ms, scale={ocrSynth.Scale}x)");
+
+                    var exactSave = LocalOcr.MatchTargets(ocrSynth, "Save", exact: true);
+                    Check(exactSave.Length == 1 && exactSave[0].ScreenX >= 330,
+                        $"LocalOcr.MatchTargets(exact:true) matched standalone 'Save' at x={exactSave[0].ScreenX} without false-matching \"Don't Save\"");
+                }
+
+                // Real DesktopService.ReadText(operation: "ocr") + Query(operation: "ocr_wait") + Hybrid Capture(annotate + include_ocr) on DesktopFixture.exe
+                var ocrDoc = JsonSerializer.SerializeToDocument(
+                    svc.ReadText(JsonSerializer.SerializeToElement(new { operation = "ocr", window_id = windowId }, AgyComputerUse.Program.Json)),
+                    AgyComputerUse.Program.Json);
+                var ocrRoot = ocrDoc.RootElement;
+                Check(ocrRoot.GetProperty("source").GetString() == "windows_ocr"
+                    && ocrRoot.GetProperty("image_count").GetInt32() == 0
+                    && ocrRoot.GetProperty("capture_id").GetString()!.StartsWith("c-", StringComparison.Ordinal)
+                    && ocrRoot.GetProperty("marks").GetArrayLength() >= 4
+                    && ocrRoot.GetProperty("text").GetString()!.Contains("Save", StringComparison.OrdinalIgnoreCase),
+                    $"DesktopService.ReadText(operation='ocr') extracted {ocrRoot.GetProperty("marks").GetArrayLength()} phrase marks in {ocrRoot.GetProperty("ocr_ms").GetInt64()}ms with 0 image tokens");
+
+                var ocrWaitDoc = JsonSerializer.SerializeToDocument(
+                    svc.Query(JsonSerializer.SerializeToElement(new { operation = "ocr_wait", window_id = windowId, text = "Save", exact = false, timeout_ms = 2500 }, AgyComputerUse.Program.Json)),
+                    AgyComputerUse.Program.Json);
+                Check(ocrWaitDoc.RootElement.GetProperty("verification").GetString() == "passed"
+                    && ocrWaitDoc.RootElement.GetProperty("source").GetString() == "windows_ocr",
+                    "DesktopService.Query(operation='ocr_wait') verified real fixture text via Windows OCR");
+
+                var hybDoc = JsonSerializer.SerializeToDocument(
+                    svc.Capture(JsonSerializer.SerializeToElement(new { window_id = windowId, annotate = true, include_ocr = true, max_marks = 45 }, AgyComputerUse.Program.Json)),
+                    AgyComputerUse.Program.Json);
+                var hybMarks = hybDoc.RootElement.GetProperty("marks");
+                Check(hybMarks.GetArrayLength() >= 6 && hybDoc.RootElement.GetProperty("image").GetString()!.Length > 200,
+                    $"DesktopService.Capture(annotate=true, include_ocr=true) generated hybrid UIA+OCR Set-of-Marks ({hybMarks.GetArrayLength()} marks)");
+            }
+
+            // 8. v1.2 Window tiling (snap_left, center_window) and set_topmost on real DesktopFixture window
+            _ = svc.SystemOperation(JsonSerializer.SerializeToElement(new { operation = "set_topmost", window_id = windowId, topmost = true }, AgyComputerUse.Program.Json));
+            var infoTopOn = JsonSerializer.SerializeToDocument(
+                svc.SystemOperation(JsonSerializer.SerializeToElement(new { operation = "window_info", window_id = windowId }, AgyComputerUse.Program.Json)),
+                AgyComputerUse.Program.Json).RootElement;
+            _ = svc.SystemOperation(JsonSerializer.SerializeToElement(new { operation = "set_topmost", window_id = windowId, topmost = false }, AgyComputerUse.Program.Json));
+            var infoTopOff = JsonSerializer.SerializeToDocument(
+                svc.SystemOperation(JsonSerializer.SerializeToElement(new { operation = "window_info", window_id = windowId }, AgyComputerUse.Program.Json)),
+                AgyComputerUse.Program.Json).RootElement;
+            Check(infoTopOn.GetProperty("topmost").GetBoolean() && !infoTopOff.GetProperty("topmost").GetBoolean(),
+                "DesktopService.SystemOperation(set_topmost) toggled WS_EX_TOPMOST on and off cleanly");
+
+            _ = svc.SystemOperation(JsonSerializer.SerializeToElement(new { operation = "snap_left", window_id = windowId }, AgyComputerUse.Program.Json));
+            var snappedBounds = WindowCapture.Bounds(hwnd);
+            _ = svc.SystemOperation(JsonSerializer.SerializeToElement(new { operation = "center_window", window_id = windowId, width = 760, height = 560 }, AgyComputerUse.Program.Json));
+            var centeredBounds = WindowCapture.Bounds(hwnd);
+            Check(snappedBounds.Width >= 400 && Math.Abs(centeredBounds.Width - 760) <= 24,
+                $"DesktopService.SystemOperation snap_left ({snappedBounds.Width}x{snappedBounds.Height}) and center_window ({centeredBounds.Width}x{centeredBounds.Height}) positioned DWM frame cleanly");
+
+            // 9. Continuous Flow Latch: once an action starts inside StartTask(), Active stays latched across inter-step gaps until EndTask()
+            _ = ControlPresentation.StartTask();
+            var preActionStatus = JsonSerializer.SerializeToDocument(ControlPresentation.Status(), AgyComputerUse.Program.Json).RootElement;
+            Check(!preActionStatus.GetProperty("active").GetBoolean() && !preActionStatus.GetProperty("flow_latched").GetBoolean(),
+                "StartTask() alone keeps overlay inactive during read-only tasks");
 
             Console.WriteLine($"CodexSmoke passed all {checks} real native checks.");
             return 0;

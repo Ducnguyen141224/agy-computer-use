@@ -155,3 +155,50 @@ test('annotatePng draws crisp Set-of-Marks outlines and badge pixels onto real P
   // #FFFFFF digit '1' pixel inside badge at (gx + col*2) -> badge x=30, padX=4 => gx=34; row 0 col 2 => x=38, y=23
   assert.deepEqual(px(38,23),[255,255,255]);
 });
+
+test('v1.0 browser_act right_click, drag_point, mouse_wheel, clear, click modifiers, and editor keys validate cleanly',()=>{
+  valid('browser_act',{tab_id:'t',action:'right_click',ref:'b1'});
+  valid('browser_act',{tab_id:'t',action:'clear',ref:'b1'});
+  assert.throws(()=>valid('browser_act',{tab_id:'t',action:'clear',ref:'b1',text:'nope'}));
+  assert.throws(()=>valid('browser_act',{tab_id:'t',action:'clear'}));
+  valid('browser_act',{tab_id:'t',action:'click',ref:'b1',button:'middle',count:2,modifiers:['Control','Shift']});
+  valid('browser_act',{tab_id:'t',action:'drag_point',capture_id:'c1',x:20,y:30,to_x:120,to_y:160});
+  valid('browser_act',{tab_id:'t',action:'mouse_wheel',delta_y:240});
+  valid('browser_act',{tab_id:'t',action:'mouse_wheel',capture_id:'c1',x:100,y:120,delta_x:0,delta_y:-180});
+  for(const key of ['Up','Down','Left','Right','ArrowDown','Control+Slash','Shift+Period','Control+BracketRight']) {
+    valid('browser_act',{tab_id:'t',action:'press',ref:'b1',key});
+  }
+  for(const bad of [
+    {tab_id:'t',action:'drag_point',x:10,y:10,to_x:40,to_y:40},
+    {tab_id:'t',action:'drag_point',capture_id:'c1',x:10,y:10},
+    {tab_id:'t',action:'mouse_wheel',x:100,y:120,delta_y:120},
+    {tab_id:'t',action:'mouse_wheel'},
+    {tab_id:'t',action:'click',ref:'b1',modifiers:['Control','Control']},
+    {tab_id:'t',action:'press',ref:'b1',key:'Control+C'},
+    {tab_id:'t',action:'press',ref:'b1',key:'Control+W'}
+  ]) assert.throws(()=>valid('browser_act',bad));
+});
+
+test('v1.2 browser OCR read, click_ocr, ocr_text wait, and hybrid capture contracts validate cleanly',()=>{
+  valid('browser_read',{tab_id:'t',operation:'ocr',language:'auto',max_marks:100});
+  valid('browser_act',{tab_id:'t',action:'click_ocr',text:'CANVAS RUN',exact:true,index:0,observe_after:'diff'});
+  valid('browser_act',{tab_id:'t',action:'click_ocr',capture_id:'c1',text:'Run',exact:false});
+  valid('browser_wait',{tab_id:'t',condition:'ocr_text',equals:'Loaded',exact:false,language:'auto'});
+  valid('browser_capture',{tab_id:'t',annotate:true,include_ocr:true,language:'auto'});
+
+  for(const badRead of [
+    {tab_id:'t',operation:'snapshot',max_marks:50},
+    {tab_id:'t',operation:'text',language:'en-US'},
+    {tab_id:'t',operation:'ocr',include_text:false}
+  ]) assert.throws(()=>valid('browser_read',badRead));
+
+  for(const badAct of [
+    {tab_id:'t',action:'click_ocr'},
+    {tab_id:'t',action:'click_ocr',text:'Run',ref:'b1'},
+    {tab_id:'t',action:'click_ocr',text:'Run',locator:{selector:'#cv'}},
+    {tab_id:'t',action:'click',ref:'b1',index:0}
+  ]) assert.throws(()=>valid('browser_act',badAct));
+
+  assert.throws(()=>valid('browser_wait',{tab_id:'t',condition:'ocr_text',equals:'Loaded',locator:{selector:'#cv'}}));
+  assert.throws(()=>valid('browser_capture',{tab_id:'t',include_ocr:true}));
+});

@@ -10,12 +10,15 @@ namespace AgyComputerUse;
 internal sealed class HighlightPresenter : Form
 {
     internal const int Pad = 12;
-    private const double HoldMs = 4500d;
-    private const double FadeMs = 350d;
+    private const double DesktopHoldMs = 1100d;
+    private const double VirtualHoldMs = 580d;
+    private const double FadeMs = 220d;
     private const byte SteadyAlpha = 215;
     private readonly HighResClock clock;
     private LayeredSurface? surface;
     private Rectangle targetBounds;
+    private Rectangle? viewportClip;
+    private double holdMs = DesktopHoldMs;
     private double startedAt;
     private byte lastAlpha = 255;
     private bool hidden = true;
@@ -72,11 +75,25 @@ internal sealed class HighlightPresenter : Form
         return bmp;
     }
 
-    internal void Flash(Rectangle bounds)
+    internal void SetViewportClip(Rectangle? clip)
+    {
+        viewportClip = clip;
+        if (clip is Rectangle c && !hidden && targetBounds.Width > 0)
+        {
+            var hit = Rectangle.Intersect(targetBounds, c);
+            if (hit.Width <= 2 || hit.Height <= 2) Rest();
+        }
+    }
+
+    internal void Flash(Rectangle bounds, bool virtualMode = false)
     {
         if (CursorOverlay.HasEnabledProfile || bounds.Width <= 0 || bounds.Height <= 0) { Rest(); return; }
-        var clamped = Rectangle.Intersect(bounds, SystemInformation.VirtualScreen);
-        if (clamped.Width <= 0 || clamped.Height <= 0) return;
+        var limitRect = virtualMode && viewportClip is Rectangle vc && vc.Width > 0 && vc.Height > 0
+            ? Rectangle.Intersect(vc, SystemInformation.VirtualScreen)
+            : SystemInformation.VirtualScreen;
+        var clamped = Rectangle.Intersect(bounds, limitRect);
+        if (clamped.Width <= 2 || clamped.Height <= 2) { Rest(); return; }
+        holdMs = virtualMode ? VirtualHoldMs : DesktopHoldMs;
         var sameBox = !hidden && targetBounds == clamped && surface != null;
         targetBounds = clamped;
         startedAt = Now;
@@ -110,8 +127,9 @@ internal sealed class HighlightPresenter : Form
     private void Tick()
     {
         if (hidden || !ControlPresentation.Active || CursorOverlay.HasEnabledProfile) { Rest(); return; }
+        if (viewportClip is Rectangle vc && (vc.Width <= 0 || vc.Height <= 0 || !ControlPresentation.CanRenderBrowserOverlay())) { Rest(); return; }
         var elapsed = Now - startedAt;
-        if (elapsed < HoldMs)
+        if (elapsed < holdMs)
         {
             if (lastAlpha != SteadyAlpha)
             {
@@ -119,7 +137,7 @@ internal sealed class HighlightPresenter : Form
             }
             return;
         }
-        var fadeElapsed = elapsed - HoldMs;
+        var fadeElapsed = elapsed - holdMs;
         if (fadeElapsed >= FadeMs) { Rest(); return; }
         var alpha = (byte)Math.Clamp((int)Math.Round(SteadyAlpha * Math.Pow(1d - fadeElapsed / FadeMs, 1.35)), 1, SteadyAlpha);
         if (alpha == lastAlpha) return;

@@ -110,6 +110,7 @@ export class BrowserController {
     this.attached = false; this.connectionMode = 'existing';
     this.workflowActivityToken = null; this.workflowActivityGen = 0;
     this.mutatingTabCount = 0; this.lastTabActionAt = 0; this.creatingTab = false;
+    this.presentedTabId = null;
     this.stopWaiters = new Set();
   }
   get active() { return (this.browser ? this.browser.isConnected() : !this.contextClosed) && !!this.context; }
@@ -160,16 +161,27 @@ export class BrowserController {
     }
   }
 
-  async #visualCue(entry, { box = null, point = null, pulse = false, immediate = false, waitGlide = true, label = null, cue = null } = {}) {
+  async #visualCue(entry, { box = null, point = null, pulse = false, immediate = false, waitGlide = true, label = null, cue = null, metrics: preMetrics = null, promoteWindow = false } = {}) {
     if (this.headless || !this.bridge.child || this.bridge.closed || !entry || entry.page.isClosed()) return;
     try {
-      const metrics = await entry.page.evaluate(() => ({
+      const metrics = preMetrics ?? await entry.page.evaluate(() => ({
+        vis: document.visibilityState === 'visible',
         wx: window.screenX, wy: window.screenY, ww: window.outerWidth, wh: window.outerHeight,
         vw: window.innerWidth, vh: window.innerHeight, title: document.title
       }));
       if (!metrics || !metrics.vw || !metrics.vh) return;
+      if (metrics.vis === false || entry.tabVisible === false) {
+        if (this.presentedTabId === entry.id) {
+          await this.bridge.request('presentation', { operation: 'tab_visibility', tab_id: entry.id, visible: false }).catch(() => {});
+        }
+        return;
+      }
+      this.presentedTabId = entry.id;
       await this.bridge.request('presentation', {
         operation: 'cue',
+        tab_id: entry.id,
+        tab_visible: true,
+        ...(promoteWindow ? { promote_window: true } : {}),
         ...(metrics.title ? { title: String(metrics.title).slice(0, 280) } : {}),
         window_x: Math.round(metrics.wx ?? 0),
         window_y: Math.round(metrics.wy ?? 0),
@@ -193,7 +205,7 @@ export class BrowserController {
   }
 
   async request(name, args, { signal } = {}) {
-    let entry = null, createdPage = null, mutating = false, tabMutationCounted = false, timer, abort, cancelledCleanup, activityToken = null, activityGeneration = 0, finishing = false, cancelled = null;
+    let entry = null, createdPage = null, mutating = false, tabMutationCounted = false, timer, abort, onEntryClosed = null, cancelledCleanup, activityToken = null, activityGeneration = 0, finishing = false, cancelled = null;
     const releaseActivity = async () => {
       const token = activityToken; activityToken = null;
       if (token && this.bridge.child && this.bridge.generation === activityGeneration && !this.bridge.closed) {
@@ -217,15 +229,17 @@ export class BrowserController {
         entry = this.#tab(args.tab_id, allowUnmanaged, allowNonHttp);
       }
       const isHeadless = (name === 'browser_session' && args.operation === 'start') ? args.headless === true : this.headless === true;
-      const scope = await this.bridge.request('system', { operation: 'control_start' }, { signal });
-      if (!scope.ok) {
-        if (scope.error?.code === 'USER_STOPPED') { this.stop('USER_STOPPED'); return scope; }
-        if (!(isHeadless && scope.error?.code === 'DESKTOP_UNAVAILABLE')) return scope;
+      const hasWorkflowLease = () => !!(this.workflowActivityToken && this.bridge.child && this.bridge.generation === this.workflowActivityGen && !this.bridge.closed);
+      if (!hasWorkflowLease() || this.bridge.userStopped) {
+        const scope = await this.bridge.request('system', { operation: 'control_start' }, { signal });
+        if (!scope.ok) {
+          if (scope.error?.code === 'USER_STOPPED') { this.stop('USER_STOPPED'); return scope; }
+          if (!(isHeadless && scope.error?.code === 'DESKTOP_UNAVAILABLE')) return scope;
+        }
       }
       if (this.bridge.userStopped) fail('USER_STOPPED', 'Control was stopped; resume only after a new explicit user request.');
       if (this.interrupted === 'USER_STOPPED') this.interrupted = null; // Only the bridge's explicit control_resume can clear its latch.
       const timeout = args.timeout_ms ?? (name === 'browser_session' ? 35000 : 5000);
-      const hasWorkflowLease = () => !!(this.workflowActivityToken && this.bridge.child && this.bridge.generation === this.workflowActivityGen && !this.bridge.closed);
       const dispatched = async (label = null) => {
         if (finishing || cancelled || signal?.aborted) fail(cancelled ?? 'CANCELLED', 'Request expired before input.', { delivery: 'not_sent' });
         if (!this.headless && !activityToken && !hasWorkflowLease()) {
@@ -236,11 +250,6 @@ export class BrowserController {
         }
         if (this.bridge.userStopped || this.interrupted === 'USER_STOPPED') fail('USER_STOPPED', 'Escape stopped control; no new input was sent.', { delivery: 'not_sent' });
         if (signal?.aborted) fail('CANCELLED', 'Request cancelled before input.', { delivery: 'not_sent' });
-        // Select only our work tab when hidden inside Chrome; never steal OS window focus if already active in its window.
-        if (!this.headless && entry && !entry.page.isClosed()) {
-          const isHidden = await entry.page.evaluate(() => document.visibilityState === 'hidden').catch(() => false);
-          if (isHidden) await entry.page.bringToFront().catch(() => {});
-        }
         if (finishing || cancelled || signal?.aborted) fail(cancelled ?? 'CANCELLED', 'Request expired before input.', { delivery: 'not_sent' });
         mutating = true;
         if (entry && !tabMutationCounted) {
@@ -253,15 +262,20 @@ export class BrowserController {
         const cancel = (code = 'CANCELLED') => {
           cancelled = code;
           // Closing only the active mutating target or newly-created page prevents killing healthy tabs on read/preflight timeouts.
-          const cleanup = entry
+          const cleanup = code === 'TAB_CLOSED' ? null : (entry
             ? (mutating || code === 'USER_STOPPED' ? entry.page.close({ runBeforeUnload: false }) : null)
-            : (createdPage ? createdPage.close({ runBeforeUnload: false }) : (name === 'browser_session' || code === 'USER_STOPPED' ? this.stop(code) : null));
+            : (createdPage ? createdPage.close({ runBeforeUnload: false }) : (name === 'browser_session' || code === 'USER_STOPPED' ? this.stop(code) : null)));
           cancelledCleanup = cleanup ? Promise.resolve(cleanup).catch(() => {}) : null;
-          reject(new BrowserError(code, code === 'BROWSER_TIMEOUT' ? 'Browser operation exceeded its time budget; no action was replayed.' : 'Browser operation was cancelled; no action was replayed.', { delivery: mutating ? 'unknown' : 'not_sent' }));
+          reject(new BrowserError(code, code === 'TAB_CLOSED' ? 'This tab is closed. It was not replaced with the active tab.' : code === 'BROWSER_TIMEOUT' ? 'Browser operation exceeded its time budget; no action was replayed.' : 'Browser operation was cancelled; no action was replayed.', { delivery: mutating ? 'unknown' : 'not_sent' }));
         };
         abort = () => cancel('CANCELLED');
         signal?.addEventListener('abort', abort, { once: true });
         if (signal?.aborted) abort();
+        if (entry && !(name === 'browser_tabs' && args.operation === 'close')) {
+          onEntryClosed = () => cancel('TAB_CLOSED');
+          entry.page.once('close', onEntryClosed);
+          if (entry.page.isClosed()) onEntryClosed();
+        }
         timer = setTimeout(() => cancel('BROWSER_TIMEOUT'), timeout + 1000);
       });
       const work = (async () => {
@@ -297,10 +311,11 @@ export class BrowserController {
       return { ok: true, data };
     } catch (error) {
       const code = this.interrupted === 'USER_STOPPED' || this.bridge.userStopped ? 'USER_STOPPED' : this.interrupted === 'NATIVE_CONTROL_LOST' ? 'NATIVE_CONTROL_LOST' : error.code ?? (error.name === 'TimeoutError' ? 'BROWSER_TIMEOUT' : this.browser && !this.browser.isConnected() ? 'BROWSER_DISCONNECTED' : 'BROWSER_ERROR');
-      if (entry && mutating) { entry.uncertain = { code }; entry.freshRead = false; }
+      if (entry && mutating && code !== 'TAB_CLOSED') { entry.uncertain = { code }; entry.freshRead = false; }
       return { ok: false, error: { code, message: error instanceof BrowserError ? error.message : code === 'BROWSER_DISCONNECTED' ? 'Owned browser disconnected. Start a new session explicitly; no fallback was used.' : 'Browser operation failed or timed out. Inspect the same tab before any retry.', details: error.details ?? { delivery: mutating ? 'unknown' : 'not_sent', replayed_actions: 0 } } };
     } finally {
       finishing = true;
+      if (entry && onEntryClosed) entry.page.removeListener('close', onEntryClosed);
       if (tabMutationCounted) {
         this.mutatingTabCount = Math.max(0, this.mutatingTabCount - 1);
         this.lastTabActionAt = Date.now();
@@ -404,13 +419,56 @@ export class BrowserController {
     const tabs = await Promise.all([...this.tabs.values()].filter(tab => !tab.page.isClosed()).map(tab => this.#tabInfo(tab)));
     return { ...this.#summary(), handoff_resumed: true, tabs };
   }
+  async #attachVisibilityWatcher(entry) {
+    if (this.headless || entry.visCdp || entry.page.isClosed()) return;
+    try {
+      const cdp = await entry.page.context().newCDPSession(entry.page);
+      if (entry.page.isClosed()) { await cdp.detach().catch(() => {}); return; }
+      entry.visCdp = cdp;
+      const worldName = '__agy_tab_scope';
+      const hookSource = "(() => { if (globalThis.__agyVisInstalled) return; globalThis.__agyVisInstalled = true; const push = () => { try { globalThis.__agyVis(document.visibilityState); } catch {} }; document.addEventListener('visibilitychange', push, { passive: true, capture: true }); window.addEventListener('pagehide', () => { try { globalThis.__agyVis('hidden'); } catch {} }, { passive: true }); window.addEventListener('pageshow', push, { passive: true }); push(); })()";
+      cdp.on('Runtime.bindingCalled', ev => {
+        if (ev.name !== '__agyVis') return;
+        const vis = ev.payload === 'visible';
+        entry.tabVisible = vis;
+        if (this.presentedTabId === entry.id && this.bridge.child && !this.bridge.closed) {
+          void this.bridge.request('presentation', { operation: 'tab_visibility', tab_id: entry.id, visible: vis }).catch(() => {});
+        }
+      });
+      await cdp.send('Page.enable');
+      await cdp.send('Runtime.enable');
+      await cdp.send('Runtime.addBinding', { name: '__agyVis', executionContextName: worldName });
+      await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: hookSource, worldName });
+      const tree = await cdp.send('Page.getFrameTree').catch(() => null);
+      const frameId = tree?.frameTree?.frame?.id;
+      if (frameId) {
+        const world = await cdp.send('Page.createIsolatedWorld', { frameId, worldName }).catch(() => null);
+        if (world?.executionContextId) {
+          await cdp.send('Runtime.evaluate', { expression: hookSource, contextId: world.executionContextId }).catch(() => {});
+        }
+      }
+    } catch { /* Non-fatal if CDP session cannot attach */ }
+  }
   #register(page, managed) {
     const existing = this.pages.get(page); if (existing) { if (managed) existing.managed = true; return existing; }
     for (const [id, tab] of this.tabs) if (this.tabs.size >= 64 && tab.page.isClosed()) this.tabs.delete(id);
     if ([...this.tabs.values()].filter(tab => !tab.page.isClosed()).length >= 16) { void page.close({ runBeforeUnload: false }).catch(() => {}); return null; }
-    const entry = { id: 'tab-' + randomUUID(), page, managed, refs: new Map(), frames: new Map(), frameIds: new WeakMap(), captures: new Map(), revision: 0, dialog: null, pending: null, uncertain: null, freshRead: false, stamp: null, lastSnapshot: null };
+    const entry = { id: 'tab-' + randomUUID(), page, managed, refs: new Map(), frames: new Map(), frameIds: new WeakMap(), captures: new Map(), revision: 0, dialog: null, pending: null, uncertain: null, freshRead: false, stamp: null, lastSnapshot: null, tabVisible: true, visCdp: null };
     this.pages.set(page, entry); this.tabs.set(entry.id, entry);
-    page.on('framenavigated', () => this.#invalidate(entry)); page.on('close', () => this.#invalidate(entry)); page.on('crash', () => { this.#invalidate(entry); entry.uncertain = { code: 'TAB_CRASHED' }; });
+    void this.#attachVisibilityWatcher(entry);
+    page.on('framenavigated', () => this.#invalidate(entry));
+    page.on('close', () => {
+      this.#invalidate(entry);
+      const cdp = entry.visCdp; entry.visCdp = null;
+      if (cdp) void cdp.detach().catch(() => {});
+      if (this.presentedTabId === entry.id) {
+        this.presentedTabId = null;
+        if (this.bridge.child && !this.bridge.closed) {
+          void this.bridge.request('presentation', { operation: 'tab_visibility', tab_id: entry.id, visible: false }).catch(() => {});
+        }
+      }
+    });
+    page.on('crash', () => { this.#invalidate(entry); entry.uncertain = { code: 'TAB_CRASHED' }; });
     page.on('dialog', dialog => { entry.dialog = dialog; entry.dialogWake?.(); });
     page.on('download', download => { void download.cancel().catch(() => {}); });
     return entry;
@@ -439,6 +497,10 @@ export class BrowserController {
       await onNewPage?.(page); entry = this.#register(page, true);
       if (!entry) fail('TAB_LIMIT', 'This new tab was closed because the owned-tab limit was reached.');
       try { await page.goto(url, { waitUntil: 'domcontentloaded', timeout }); } catch { entry.uncertain = { code: 'NAVIGATION_FAILED' }; return { ...await this.#tabInfo(entry), verification: 'failed', delivery: 'sent', reason: 'Navigation was not confirmed. Inspect this exact tab; it was not recreated.' }; }
+      if (!this.headless && this.bridge.child && !this.bridge.closed) {
+        const m = await page.evaluate(() => ({ wx: window.screenX, wy: window.screenY, ww: window.outerWidth, wh: window.outerHeight, title: document.title })).catch(() => null);
+        if (m) void this.bridge.request('presentation', { operation: 'promote_window', ...(m.title ? { title: String(m.title).slice(0, 280) } : {}), window_x: Math.round(m.wx ?? 0), window_y: Math.round(m.wy ?? 0), window_width: Math.round(m.ww ?? 0), window_height: Math.round(m.wh ?? 0) }).catch(() => {});
+      }
       return { ...await this.#tabInfo(entry), verification: 'passed', delivery: 'sent' };
     }
     if (operation === 'info') return this.#tabInfo(entry);
@@ -449,7 +511,15 @@ export class BrowserController {
       entry.uncertain = null; return { tab_id: entry.id, reconciled: true, note: args.recovery_note };
     }
     this.#ready(entry);
-    if (operation === 'activate') { await dispatched('AGY đang chuyển tab  ·  ESC để dừng'); await entry.page.bringToFront(); return { ...await this.#tabInfo(entry), activation_requested: true }; }
+    if (operation === 'activate') {
+      await dispatched('AGY đang chuyển tab  ·  ESC để dừng');
+      if (this.presentedTabId && this.presentedTabId !== entry.id && this.bridge.child && !this.bridge.closed) {
+        void this.bridge.request('presentation', { operation: 'tab_visibility', tab_id: this.presentedTabId, visible: false }).catch(() => {});
+      }
+      await entry.page.bringToFront();
+      entry.tabVisible = true;
+      return { ...await this.#tabInfo(entry), activation_requested: true };
+    }
     if (operation === 'navigate') { const url = browserUrl(args.url); await dispatched('AGY đang mở trang  ·  ESC để dừng'); await entry.page.goto(url, { waitUntil: 'domcontentloaded', timeout }); }
     if (operation === 'back') { await dispatched('AGY đang quay lại  ·  ESC để dừng'); await entry.page.goBack({ waitUntil: 'domcontentloaded', timeout }); }
     if (operation === 'forward') { await dispatched('AGY đang tiến tới  ·  ESC để dừng'); await entry.page.goForward({ waitUntil: 'domcontentloaded', timeout }); }
@@ -482,38 +552,49 @@ export class BrowserController {
         const tokens = foldedHint ? foldedHint.split(' ').filter(t => t.length >= 2) : [];
         const candidates = [];
         let scanned = 0;
-        const walk = node => {
-          if (node.shadowRoot) walk(node.shadowRoot);
-          for (const el of node.querySelectorAll('*')) {
-            if (scanned >= 260) return;
-            if (el.matches(selector)) {
-              scanned++;
-              const tag = el.tagName.toLowerCase(), type = (el.getAttribute('type') ?? '').toLowerCase();
-              if (tag === 'input' && type === 'password') continue;
-              if (el.isContentEditable && el.parentElement?.isContentEditable && !el.getAttribute('role') && !['a', 'button'].includes(tag)) continue;
-              const box = el.getBoundingClientRect(), style = getComputedStyle(el);
-              if (!(box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) !== 0)) continue;
-              const isEditable = !!el.isContentEditable && !['input', 'textarea', 'select', 'button', 'a', 'summary'].includes(tag);
-              const role = el.getAttribute('role') || (isEditable ? 'textbox' : ({ button: 'button', a: 'link', textarea: 'textbox', select: 'combobox', summary: 'button', output: 'status', input: type === 'checkbox' ? 'checkbox' : type === 'radio' ? 'radio' : ['button', 'submit', 'reset'].includes(type) ? 'button' : 'textbox' }[tag] ?? tag));
-              const rootNode = el.getRootNode?.();
-              const labelled = (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean).map(id => (rootNode?.getElementById?.(id) ?? el.ownerDocument.getElementById(id))?.textContent ?? '').join(' ').trim();
-              const textLabel = !isEditable && ['button', 'link', 'tab', 'menuitem', 'option', 'switch'].includes(role) ? (el.innerText ?? '').replace(/\s+/g, ' ').trim() : '';
-              const name = (el.getAttribute('aria-label') || labelled || [...(el.labels ?? [])].map(l => l.innerText).join(' ').trim() || textLabel || el.getAttribute('placeholder') || el.getAttribute('aria-placeholder') || el.getAttribute('data-placeholder') || el.getAttribute('title') || '').slice(0, 200);
-              const foldedName = fold(name);
-              let score = 0;
-              if (wantRole && role === wantRole) score += 40;
-              if (foldedHint && foldedName) {
-                if (foldedName === foldedHint) score += 100;
-                else if (foldedName.includes(foldedHint) || foldedHint.includes(foldedName)) score += 65;
-                else {
-                  for (const tk of tokens) if (foldedName.includes(tk)) score += 20;
-                }
-              }
-              if (score > 0 || (!wantRole && !foldedHint && candidates.length < 6)) {
-                candidates.push({ el, score });
-              }
+        const visitMatch = el => {
+          if (scanned >= 260) return;
+          scanned++;
+          const box = el.getBoundingClientRect();
+          if (box.width <= 0 || box.height <= 0) return;
+          const tag = el.tagName.toLowerCase(), type = (el.getAttribute('type') ?? '').toLowerCase();
+          if (tag === 'input' && type === 'password') return;
+          if (el.isContentEditable && el.parentElement?.isContentEditable && !el.getAttribute('role') && !['a', 'button'].includes(tag)) return;
+          const style = getComputedStyle(el);
+          if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) return;
+          const isEditable = !!el.isContentEditable && !['input', 'textarea', 'select', 'button', 'a', 'summary'].includes(tag);
+          const role = el.getAttribute('role') || (isEditable ? 'textbox' : ({ button: 'button', a: 'link', textarea: 'textbox', select: 'combobox', summary: 'button', output: 'status', input: type === 'checkbox' ? 'checkbox' : type === 'radio' ? 'radio' : ['button', 'submit', 'reset'].includes(type) ? 'button' : 'textbox' }[tag] ?? tag));
+          const rootNode = el.getRootNode?.();
+          const labelled = (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean).map(id => (rootNode?.getElementById?.(id) ?? el.ownerDocument.getElementById(id))?.textContent ?? '').join(' ').trim();
+          const textLabel = !isEditable && ['button', 'link', 'tab', 'menuitem', 'option', 'switch'].includes(role) ? (el.innerText ?? '').replace(/\s+/g, ' ').trim() : '';
+          const name = (el.getAttribute('aria-label') || labelled || [...(el.labels ?? [])].map(l => l.innerText).join(' ').trim() || textLabel || el.getAttribute('placeholder') || el.getAttribute('aria-placeholder') || el.getAttribute('data-placeholder') || el.getAttribute('title') || '').slice(0, 200);
+          const foldedName = fold(name);
+          let score = 0;
+          if (wantRole && role === wantRole) score += 40;
+          if (foldedHint && foldedName) {
+            if (foldedName === foldedHint) score += 100;
+            else if (foldedName.includes(foldedHint) || foldedHint.includes(foldedName)) score += 65;
+            else {
+              for (const tk of tokens) if (foldedName.includes(tk)) score += 20;
             }
-            if (el.shadowRoot) walk(el.shadowRoot);
+          }
+          if (score > 0 || (!wantRole && !foldedHint && candidates.length < 6)) {
+            candidates.push({ el, score });
+          }
+        };
+        const walk = node => {
+          if (scanned >= 260) return;
+          if (node.shadowRoot) walk(node.shadowRoot);
+          for (const el of node.querySelectorAll(selector)) {
+            if (scanned >= 260) return;
+            visitMatch(el);
+          }
+          const doc = node.ownerDocument ?? document;
+          const tw = doc.createTreeWalker(node, 1);
+          let cur = tw.nextNode(), hostBudget = 0;
+          while (cur && scanned < 260 && hostBudget < 500) {
+            if (cur.shadowRoot) { hostBudget++; walk(cur.shadowRoot); }
+            cur = tw.nextNode();
           }
         };
         walk(document.body || document.documentElement);
@@ -756,8 +837,12 @@ export class BrowserController {
           };
           const readInfo = el => {
             if (!el.isConnected) return null;
+            const box = el.getBoundingClientRect();
+            if (box.width <= 0 || box.height <= 0) return null;
             const tag = el.tagName.toLowerCase(), type = (el.getAttribute('type') ?? '').toLowerCase();
             if (el.isContentEditable && el.parentElement?.isContentEditable && !el.getAttribute('role') && !['a', 'button'].includes(tag)) return null;
+            const style = getComputedStyle(el);
+            if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) return null;
             const isEditable = !!el.isContentEditable && !['input', 'textarea', 'select', 'button', 'a', 'summary'].includes(tag);
             const role = el.getAttribute('role') || (isEditable ? 'textbox' : ({ button: 'button', a: 'link', textarea: 'textbox', select: 'combobox', summary: 'button', output: 'status', input: type === 'checkbox' ? 'checkbox' : type === 'radio' ? 'radio' : ['button', 'submit', 'reset'].includes(type) ? 'button' : 'textbox' }[tag] ?? tag));
             const rootNode = el.getRootNode?.();
@@ -777,32 +862,31 @@ export class BrowserController {
                 }
               }
             }
-            const box = el.getBoundingClientRect(); const style = getComputedStyle(el);
-            if (!(box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) !== 0)) return null;
             const occluded = isOccludedInViewport(el, box);
             return { tag, type, role, name: name.slice(0, 500), password, value, checked: typeof el.checked === 'boolean' ? el.checked : undefined, disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true', occluded, visible: true, href: el.closest('a[href]')?.href ?? null, bounds: { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) } };
           };
-          const visitEl = child => {
+          const visitInteractive = child => {
             if (overflow) return;
-            if (child.matches?.(selector)) {
-              if (scanned >= 320) { overflow = true; return; }
-              scanned++;
-              const info = readInfo(child);
-              if (info) {
-                if (items.length >= limit) { overflow = true; return; }
-                items.push({ el: child, info });
-              }
+            if (scanned >= 520) { overflow = true; return; }
+            scanned++;
+            const info = readInfo(child);
+            if (info) {
+              if (items.length >= limit) { overflow = true; return; }
+              items.push({ el: child, info });
             }
           };
           const walk = node => {
+            if (overflow) return;
             if (node.shadowRoot) walk(node.shadowRoot);
-            for (const child of node.querySelectorAll('*')) {
-              if (overflow) return;
-              visitEl(child);
-              if (child.shadowRoot) walk(child.shadowRoot);
+            const tw = doc.createTreeWalker(node, 1);
+            let cur = tw.nextNode();
+            while (cur && !overflow) {
+              if (cur.matches?.(selector)) visitInteractive(cur);
+              if (cur.shadowRoot) walk(cur.shadowRoot);
+              cur = tw.nextNode();
             }
           };
-          if (rootEl.tagName !== 'BODY' && rootEl.tagName !== 'HTML') visitEl(rootEl);
+          if (rootEl.tagName !== 'BODY' && rootEl.tagName !== 'HTML' && rootEl.matches?.(selector)) visitInteractive(rootEl);
           walk(rootEl);
           return { elements: items.map(item => item.el), meta: { infos: items.map(item => item.info), complete: !overflow } };
         }, { selector, limit });
@@ -845,9 +929,9 @@ export class BrowserController {
     const mode = args.observe_after;
     if (mode !== 'diff' && mode !== 'snapshot') return {};
     if (args.settle_ms !== 0 && !entry.page.isClosed() && !entry.dialog) {
-      const maxMs = args.settle_ms ?? 160;
-      const quietMs = Math.min(40, maxMs);
-      const initialWaitMs = Math.min(maxMs, args.settle_ms ?? 90);
+      const maxMs = args.settle_ms ?? 110;
+      const quietMs = Math.min(24, maxMs);
+      const initialWaitMs = Math.min(maxMs, args.settle_ms ?? 52);
       let alreadyChanged = false;
       if (beforeStamp) {
         const curStamp = await this.#stamp(entry).catch(() => null);
@@ -869,7 +953,7 @@ export class BrowserController {
           window.removeEventListener('scroll', onMutate, true);
           Promise.race([
             new Promise(r => requestAnimationFrame(() => r())),
-            new Promise(r => setTimeout(r, 18))
+            new Promise(r => setTimeout(r, 14))
           ]).then(resolve);
         };
         const schedule = () => {
@@ -892,19 +976,25 @@ export class BrowserController {
           const rootObs = new MutationObserver(onMutate);
           rootObs.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
           observers.push(rootObs);
-          let shadows = 0;
-          for (const el of document.querySelectorAll('*')) {
-            if (el.shadowRoot && shadows < 20) {
-              shadows++;
-              const so = new MutationObserver(onMutate);
-              so.observe(el.shadowRoot, { subtree: true, childList: true, attributes: true, characterData: true });
-              observers.push(so);
+          const bodyEl = document.body || document.documentElement;
+          if (bodyEl) {
+            const tw = document.createTreeWalker(bodyEl, 1);
+            let cur = tw.nextNode(), checked = 0, shadows = 0;
+            while (cur && checked < 360 && shadows < 16) {
+              checked++;
+              if (cur.shadowRoot) {
+                shadows++;
+                const so = new MutationObserver(onMutate);
+                so.observe(cur.shadowRoot, { subtree: true, childList: true, attributes: true, characterData: true });
+                observers.push(so);
+              }
+              cur = tw.nextNode();
             }
           }
           window.addEventListener('scroll', onMutate, { capture: true, passive: true });
         } catch {}
         schedule();
-      }), { maxMs, quietMs, initialWaitMs, alreadyChanged }).catch(() => sleep(Math.min(60, maxMs)));
+      }), { maxMs, quietMs, initialWaitMs, alreadyChanged }).catch(() => sleep(Math.min(40, maxMs)));
     }
     if (entry.page.isClosed() || entry.dialog) return {};
     try {
@@ -954,8 +1044,10 @@ export class BrowserController {
       return;
     }
     try {
-      await edHandle.waitForElementState('visible', opts);
-      await edHandle.waitForElementState('editable', opts);
+      if (!opts?.force) {
+        await edHandle.waitForElementState('visible', opts);
+        await edHandle.waitForElementState('editable', opts);
+      }
       await edHandle.focus();
       await edHandle.evaluate(() => new Promise(r => setTimeout(r, 0)));
       const readCurrent = () => edHandle.evaluate(el => (el.textContent ?? '').replace(/[\u200B\uFEFF]/g, ''));
@@ -1000,8 +1092,10 @@ export class BrowserController {
       return;
     }
     try {
-      await edHandle.waitForElementState('visible', opts);
-      await edHandle.waitForElementState('editable', opts);
+      if (!opts?.force) {
+        await edHandle.waitForElementState('visible', opts);
+        await edHandle.waitForElementState('editable', opts);
+      }
       await edHandle.evaluate(el => {
         el.focus();
         const sel = el.ownerDocument.getSelection?.();
@@ -1180,23 +1274,53 @@ export class BrowserController {
       } else {
         let dialogWake; const dialogOpened = new Promise(resolve => { dialogWake = resolve; }); entry.dialogWake = dialogWake;
         const execute = async () => {
-          await dispatched(caption); const opts = { timeout };
+          await dispatched(caption);
           if (target && !['scroll', 'mouse_wheel'].includes(args.action) && !this.headless) {
-            await target.handle.scrollIntoViewIfNeeded({ timeout: Math.min(timeout, 1200) }).catch(() => {});
+            await target.handle.scrollIntoViewIfNeeded({ timeout: Math.min(timeout, 900) }).catch(() => {});
           }
-          const liveBox = !this.headless && target ? await target.handle.boundingBox().catch(() => null) : null;
+          let cueMetrics = null;
           if (!this.headless) {
+            cueMetrics = await (target
+              ? target.handle.evaluate(el => {
+                  const r = el.getBoundingClientRect();
+                  return {
+                    vis: document.visibilityState === 'visible',
+                    wx: window.screenX, wy: window.screenY, ww: window.outerWidth, wh: window.outerHeight,
+                    vw: window.innerWidth, vh: window.innerHeight, title: document.title,
+                    box: r.width > 0 && r.height > 0 ? { x: r.x, y: r.y, width: r.width, height: r.height } : null
+                  };
+                })
+              : entry.page.evaluate(() => ({
+                  vis: document.visibilityState === 'visible',
+                  wx: window.screenX, wy: window.screenY, ww: window.outerWidth, wh: window.outerHeight,
+                  vw: window.innerWidth, vh: window.innerHeight, title: document.title,
+                  box: null
+                }))).catch(() => null);
+          }
+          const liveBox = cueMetrics?.box ?? null;
+          const tabHidden = cueMetrics ? cueMetrics.vis === false : entry.tabVisible === false;
+          if (cueMetrics) entry.tabVisible = !tabHidden;
+          const opts = this.attached && tabHidden ? { timeout, force: true } : { timeout };
+          if (!this.headless && cueMetrics && !tabHidden) {
             if (liveBox) {
               await this.#visualCue(entry, {
                 box: liveBox,
                 pulse: cueKind === 'click',
                 cue: cueKind,
-                label: caption
+                label: caption,
+                metrics: cueMetrics
               });
             } else if (['scroll', 'mouse_wheel'].includes(args.action)) {
-              const vp = entry.page.viewportSize() ?? await entry.page.evaluate(() => ({ width: innerWidth, height: innerHeight })).catch(() => null);
-              if (vp) await this.#visualCue(entry, { point: { x: vp.width / 2, y: vp.height / 2 }, pulse: false, cue: cueKind, label: caption });
+              await this.#visualCue(entry, {
+                point: { x: cueMetrics.vw / 2, y: cueMetrics.vh / 2 },
+                pulse: false,
+                cue: cueKind,
+                label: caption,
+                metrics: cueMetrics
+              });
             }
+          } else if (!this.headless && tabHidden && this.presentedTabId === entry.id) {
+            void this.bridge.request('presentation', { operation: 'tab_visibility', tab_id: entry.id, visible: false }).catch(() => {});
           }
           switch (args.action) {
             case 'click':
@@ -1220,7 +1344,7 @@ export class BrowserController {
             case 'press': await target.handle.press(args.key.split('+').map(normalizeKeyPart).join('+'), opts); break;
             case 'check': await target.handle.setChecked(true, opts); break;
             case 'uncheck': await target.handle.setChecked(false, opts); break;
-            case 'select_option': await target.handle.selectOption({ label: args.option }, opts); break;
+            case 'select_option': await target.handle.selectOption({ label: args.option }, { timeout }); break;
             case 'scroll': {
               const vertical = ['up', 'down'].includes(args.direction), delta = (args.pixels ?? 600) * (['up', 'left'].includes(args.direction) ? -1 : 1);
               if (target) await target.handle.evaluate((element, { vertical, delta }) => element.scrollBy({ left: vertical ? 0 : delta, top: vertical ? delta : 0, behavior: 'instant' }), { vertical, delta });
@@ -1234,7 +1358,8 @@ export class BrowserController {
                 const box = liveBox ?? await target.handle.boundingBox();
                 if (box) await entry.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
               } else {
-                const vp = entry.page.viewportSize() ?? await entry.page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+                const vw = cueMetrics?.vw, vh = cueMetrics?.vh;
+                const vp = (vw && vh) ? { width: vw, height: vh } : (entry.page.viewportSize() ?? await entry.page.evaluate(() => ({ width: innerWidth, height: innerHeight })));
                 await entry.page.mouse.move(vp.width / 2, vp.height / 2);
               }
               await entry.page.mouse.wheel(hasDelta ? (args.delta_x ?? 0) : (vertical ? 0 : dirDelta), hasDelta ? (args.delta_y ?? 0) : (vertical ? dirDelta : 0));
@@ -1354,37 +1479,40 @@ export class BrowserController {
         }
         return null;
       };
+      const visitMarkEl = el => {
+        if (out.length >= maxMarks || scanned >= 600) return;
+        scanned++;
+        const box = el.getBoundingClientRect();
+        if (box.width < 6 || box.height < 6) return;
+        const x0 = Math.max(0, box.left), y0 = Math.max(0, box.top), x1 = Math.min(vw, box.right), y1 = Math.min(vh, box.bottom);
+        if (x1 - x0 < 6 || y1 - y0 < 6) return;
+        const tag = el.tagName.toLowerCase(), type = (el.getAttribute('type') ?? '').toLowerCase();
+        if (el.isContentEditable && el.parentElement?.isContentEditable && !el.getAttribute('role') && !['a', 'button'].includes(tag)) return;
+        if (el.closest?.('[inert],[aria-hidden="true"]')) return;
+        const style = getComputedStyle(el);
+        if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) return;
+        const hitPt = findUncoveredPoint(el, x0, y0, x1, y1);
+        if (!hitPt) return;
+        const cx = hitPt.x, cy = hitPt.y;
+        if (seen.some(p => Math.abs(p.x - cx) <= 5 && Math.abs(p.y - cy) <= 5)) return;
+        seen.push({ x: cx, y: cy });
+        const isEditable = !!el.isContentEditable && !['input', 'textarea', 'select', 'button', 'a', 'summary'].includes(tag);
+        const role = el.getAttribute('role') || (isEditable ? 'textbox' : ({ button: 'button', a: 'link', textarea: 'textbox', select: 'combobox', summary: 'button', output: 'status', input: type === 'checkbox' ? 'checkbox' : type === 'radio' ? 'radio' : ['button', 'submit', 'reset'].includes(type) ? 'button' : 'textbox' }[tag] ?? tag));
+        const rootNode = el.getRootNode?.();
+        const labelled = (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean).map(id => (rootNode?.getElementById?.(id) ?? document.getElementById(id))?.textContent ?? '').join(' ').trim();
+        const textLabel = !isEditable && (['button', 'a', 'summary'].includes(tag) || contentNameRoles.includes(role)) ? (el.innerText ?? '').replace(/\s+/g, ' ').trim() : '';
+        const name = (el.getAttribute('aria-label') || labelled || [...(el.labels ?? [])].map(l => l.innerText).join(' ').trim() || textLabel || el.getAttribute('placeholder') || el.getAttribute('aria-placeholder') || el.getAttribute('data-placeholder') || el.getAttribute('title') || '').slice(0, 120);
+        out.push({ mark: out.length + 1, role, name, cx, cy, bounds: { x: Math.round(x0), y: Math.round(y0), width: Math.round(x1 - x0), height: Math.round(y1 - y0) } });
+      };
       const walk = node => {
         if (out.length >= maxMarks || scanned >= 600) return;
         if (node.shadowRoot) walk(node.shadowRoot);
-        for (const el of node.querySelectorAll('*')) {
-          if (out.length >= maxMarks || scanned >= 600) return;
-          if (el.matches(selector)) {
-            scanned++;
-            const tag = el.tagName.toLowerCase(), type = (el.getAttribute('type') ?? '').toLowerCase();
-            if (el.isContentEditable && el.parentElement?.isContentEditable && !el.getAttribute('role') && !['a', 'button'].includes(tag)) continue;
-            if (el.closest?.('[inert],[aria-hidden="true"]')) continue;
-            const box = el.getBoundingClientRect(), style = getComputedStyle(el);
-            if (box.width >= 6 && box.height >= 6 && style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) !== 0) {
-              const x0 = Math.max(0, box.left), y0 = Math.max(0, box.top), x1 = Math.min(vw, box.right), y1 = Math.min(vh, box.bottom);
-              if (x1 - x0 >= 6 && y1 - y0 >= 6) {
-                const hitPt = findUncoveredPoint(el, x0, y0, x1, y1);
-                if (!hitPt) continue;
-                const cx = hitPt.x, cy = hitPt.y;
-                if (!seen.some(p => Math.abs(p.x - cx) <= 5 && Math.abs(p.y - cy) <= 5)) {
-                  seen.push({ x: cx, y: cy });
-                  const isEditable = !!el.isContentEditable && !['input', 'textarea', 'select', 'button', 'a', 'summary'].includes(tag);
-                  const role = el.getAttribute('role') || (isEditable ? 'textbox' : ({ button: 'button', a: 'link', textarea: 'textbox', select: 'combobox', summary: 'button', output: 'status', input: type === 'checkbox' ? 'checkbox' : type === 'radio' ? 'radio' : ['button', 'submit', 'reset'].includes(type) ? 'button' : 'textbox' }[tag] ?? tag));
-                  const rootNode = el.getRootNode?.();
-                  const labelled = (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean).map(id => (rootNode?.getElementById?.(id) ?? document.getElementById(id))?.textContent ?? '').join(' ').trim();
-                  const textLabel = !isEditable && (['button', 'a', 'summary'].includes(tag) || contentNameRoles.includes(role)) ? (el.innerText ?? '').replace(/\s+/g, ' ').trim() : '';
-                  const name = (el.getAttribute('aria-label') || labelled || [...(el.labels ?? [])].map(l => l.innerText).join(' ').trim() || textLabel || el.getAttribute('placeholder') || el.getAttribute('aria-placeholder') || el.getAttribute('data-placeholder') || el.getAttribute('title') || '').slice(0, 120);
-                  out.push({ mark: out.length + 1, role, name, cx, cy, bounds: { x: Math.round(x0), y: Math.round(y0), width: Math.round(x1 - x0), height: Math.round(y1 - y0) } });
-                }
-              }
-            }
-          }
-          if (el.shadowRoot) walk(el.shadowRoot);
+        const tw = document.createTreeWalker(node, 1);
+        let cur = tw.nextNode();
+        while (cur && out.length < maxMarks && scanned < 600) {
+          if (cur.matches?.(selector)) visitMarkEl(cur);
+          if (cur.shadowRoot) walk(cur.shadowRoot);
+          cur = tw.nextNode();
         }
       };
       walk(document.body || document.documentElement);

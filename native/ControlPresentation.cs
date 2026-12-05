@@ -32,6 +32,13 @@ internal static class ControlPresentation
     private static int taskActive;
     private static int flowLatched;
     private static int suppressScreenChrome;
+    private static IntPtr browserAnchorHwnd;
+    private static Rectangle browserViewportRect;
+    private static string? browserPresentedTabId;
+    private static string? browserPresentedTitle;
+    private static volatile bool browserTabVisible = true;
+    private static long lastBrowserCueTick;
+    private static long lastBrowserRectCheckTick;
     private static long lastArmedTick;
     private static int stopNotified;
     private static long until;
@@ -126,6 +133,7 @@ internal static class ControlPresentation
         Interlocked.Exchange(ref flowLatched, 0);
         Interlocked.Exchange(ref suppressScreenChrome, 0);
         Interlocked.Exchange(ref until, 0);
+        ClearBrowserBinding();
         transientBannerLabel = null;
         if (form != null)
         {
@@ -141,6 +149,65 @@ internal static class ControlPresentation
             });
         }
         return Status();
+    }
+
+    private static void ClearBrowserBinding()
+    {
+        browserAnchorHwnd = IntPtr.Zero;
+        browserViewportRect = Rectangle.Empty;
+        browserPresentedTabId = null;
+        browserPresentedTitle = null;
+        browserTabVisible = true;
+        Interlocked.Exchange(ref lastBrowserCueTick, 0);
+    }
+
+    internal static void BindBrowserViewport(IntPtr hwnd, Rectangle renderRect, string? tabId, bool tabVisible, string? tabTitle = null)
+    {
+        browserAnchorHwnd = hwnd;
+        browserViewportRect = renderRect;
+        if (!string.IsNullOrWhiteSpace(tabId)) browserPresentedTabId = tabId;
+        browserPresentedTitle = string.IsNullOrWhiteSpace(tabTitle) ? null : tabTitle.Trim();
+        browserTabVisible = tabVisible;
+        Interlocked.Exchange(ref lastBrowserCueTick, Environment.TickCount64);
+        PresentationDispatcher.Post(() =>
+        {
+            if (!tabVisible)
+            {
+                pointer?.Rest();
+                highlight?.Rest();
+                return;
+            }
+            pointer?.SetViewportClip(renderRect);
+            highlight?.SetViewportClip(renderRect);
+        });
+    }
+
+    internal static void SetBrowserTabVisibility(string? tabId, bool isVisible)
+    {
+        if (!string.IsNullOrWhiteSpace(tabId) && browserPresentedTabId != null && !string.Equals(tabId, browserPresentedTabId, StringComparison.Ordinal))
+            return;
+        browserTabVisible = isVisible;
+        if (!isVisible && form != null)
+        {
+            PresentationDispatcher.Post(() =>
+            {
+                pointer?.Rest();
+                highlight?.Rest();
+            });
+        }
+    }
+
+    internal static bool CanRenderBrowserOverlay()
+    {
+        if (Paused || !Active) return false;
+        if (!browserTabVisible) return false;
+        var cueTick = Interlocked.Read(ref lastBrowserCueTick);
+        if (Volatile.Read(ref owners) == 0 && cueTick > 0 && Environment.TickCount64 - cueTick > 1400)
+            return false;
+        var hwnd = browserAnchorHwnd;
+        if (hwnd != IntPtr.Zero && (!Native.IsWindow(hwnd) || !Native.IsWindowVisible(hwnd) || Native.IsIconic(hwnd) || Native.IsCloaked(hwnd)))
+            return false;
+        return true;
     }
 
     internal static IDisposable Begin(string? caption = null, bool virtualCursor = false)
@@ -166,12 +233,15 @@ internal static class ControlPresentation
             {
                 if (virtualCursor)
                 {
-                    form.Rest();
+                    form.HideChromeKeepClock();
                     banner.Rest();
                     visible = false;
                 }
                 else
                 {
+                    ClearBrowserBinding();
+                    pointer.SetViewportClip(null);
+                    highlight.SetViewportClip(null);
                     form.Wake();
                     var initialMonitor = ResolveInitialBannerMonitor();
                     banner.ShowBanner(CurrentBannerText(), 255, initialMonitor);
@@ -344,7 +414,8 @@ internal static class ControlPresentation
         var waited = false;
         if (waitGlide && glideMs > 0)
         {
-            Delay(glideMs + 6);
+            var waitMs = virtualCursor ? Math.Min(glideMs, Math.Max(18, (int)Math.Ceiling(glideMs * 0.65))) : glideMs + 2;
+            Delay(waitMs);
             waited = true;
         }
         if (bounds is Rectangle rect && rect.Width > 0 && rect.Height > 0 && !CursorOverlay.HasEnabledProfile)
@@ -352,7 +423,8 @@ internal static class ControlPresentation
             PresentationDispatcher.Post(() =>
             {
                 if (!Active || CursorOverlay.HasEnabledProfile) return;
-                highlight?.Flash(rect);
+                if (virtualCursor && !CanRenderBrowserOverlay()) return;
+                highlight?.Flash(rect, virtualCursor);
                 pointer?.PromoteTopMost();
             });
         }
@@ -477,6 +549,52 @@ internal static class ControlPresentation
                         if (Visible) Hide();
                         banner?.Rest();
                         visible = false;
+                        if (!CanRenderBrowserOverlay())
+                        {
+                            pointer?.Rest();
+                            highlight?.Rest();
+                            return;
+                        }
+                        var checkNow = Environment.TickCount64;
+                        if (browserAnchorHwnd != IntPtr.Zero && checkNow - Interlocked.Read(ref lastBrowserRectCheckTick) >= 32)
+                        {
+                            Interlocked.Exchange(ref lastBrowserRectCheckTick, checkNow);
+                            if (browserPresentedTitle is { Length: > 0 } expectedTitle)
+                            {
+                                var winTitleBuf = new System.Text.StringBuilder(512);
+                                Native.GetWindowText(browserAnchorHwnd, winTitleBuf, winTitleBuf.Capacity);
+                                var winTitle = winTitleBuf.ToString();
+                                if (winTitle.Length > 0 && !winTitle.Contains(expectedTitle, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    pointer?.Rest();
+                                    highlight?.Rest();
+                                    return;
+                                }
+                            }
+                            if (DesktopService.TryGetQuickRenderRect(browserAnchorHwnd, out var liveRect) && liveRect != browserViewportRect)
+                            {
+                                browserViewportRect = liveRect;
+                                pointer?.SetViewportClip(liveRect);
+                                highlight?.SetViewportClip(liveRect);
+                            }
+                            if (pointer?.Visible == true)
+                            {
+                                var tip = pointer.CurrentScreenTip;
+                                if (!browserViewportRect.IsEmpty && !browserViewportRect.Contains(tip))
+                                {
+                                    pointer.Rest();
+                                    highlight?.Rest();
+                                    return;
+                                }
+                                var topHwnd = Native.GetAncestor(Native.WindowFromPoint(new Native.Point(tip.X, tip.Y)), 2);
+                                if (topHwnd != IntPtr.Zero && topHwnd != browserAnchorHwnd && !OwnsWindow(topHwnd))
+                                {
+                                    pointer.Rest();
+                                    highlight?.Rest();
+                                    return;
+                                }
+                            }
+                        }
                         return;
                     }
                     if (Bounds != SystemInformation.VirtualScreen) { Bounds = SystemInformation.VirtualScreen; DrawArtwork(255); }
@@ -521,6 +639,14 @@ internal static class ControlPresentation
                 SetAlpha(255);
             }
             Native.SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x13);
+        }
+
+        internal void HideChromeKeepClock()
+        {
+            fadeStartedTick = 0;
+            clock.Start();
+            if (Visible) Hide();
+            currentAlpha = 255;
         }
 
         internal void Rest()

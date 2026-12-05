@@ -114,6 +114,7 @@ internal sealed class PointerPresenter : Form
     private PointerCue activeCue = PointerCue.None;
     private long frames, lastActiveTick;
     private PointF? lastVirtualPoint;
+    private Rectangle? viewportClip;
     private int lastOsX = int.MinValue, lastOsY = int.MinValue;
     private bool driveOsCursor;
     private bool virtualCursorMode;
@@ -121,6 +122,14 @@ internal sealed class PointerPresenter : Form
     private bool hidden = true;
     private bool resourcesReleased;
     internal static double Now => Stopwatch.GetTimestamp() * 1000d / Stopwatch.Frequency;
+    internal Point CurrentScreenTip
+    {
+        get
+        {
+            var p = Sample(Now).Position;
+            return new Point((int)Math.Round(p.X), (int)Math.Round(p.Y));
+        }
+    }
 
     internal PointerPresenter()
     {
@@ -215,6 +224,18 @@ internal sealed class PointerPresenter : Form
     {
         virtualCursorMode = virtualOnly;
         if (virtualOnly) driveOsCursor = false;
+        else viewportClip = null;
+    }
+
+    internal void SetViewportClip(Rectangle? clip)
+    {
+        viewportClip = clip;
+        if (virtualCursorMode && clip is Rectangle c && !hidden && Visible)
+        {
+            var tip = CurrentScreenTip;
+            if (c.Width <= 0 || c.Height <= 0 || !c.Contains(tip)) { Rest(); return; }
+            try { Render(Now); } catch (DesktopError) { }
+        }
     }
 
     internal int MovePointer(Point point, bool clicked, bool immediate = false, PointerCue cue = PointerCue.None, float targetSize = 28f, bool virtualOnly = false)
@@ -264,7 +285,9 @@ internal sealed class PointerPresenter : Form
         target = point;
         var dEff = distance / Math.Max(1.0, renderedScale);
         var wEff = Math.Clamp(targetSize / Math.Max(1.0, renderedScale), 16.0, 140.0);
-        duration = Math.Clamp(65.0 + 32.0 * Math.Log2(1.0 + dEff / wEff), 75.0, 240.0);
+        duration = virtualOnly
+            ? Math.Clamp(38.0 + 18.0 * Math.Log2(1.0 + dEff / wEff), 42.0, 135.0)
+            : Math.Clamp(48.0 + 22.0 * Math.Log2(1.0 + dEff / wEff), 52.0, 165.0);
         arcBend = -arcBend;
 
         var vel = current.Velocity;
@@ -412,6 +435,7 @@ internal sealed class PointerPresenter : Form
     private void Tick()
     {
         if ((!ControlPresentation.Active && overlayAlpha == 0) || CursorOverlay.HasEnabledProfile || hidden) { Rest(); return; }
+        if (virtualCursorMode && !ControlPresentation.CanRenderBrowserOverlay()) { Rest(); return; }
         var now = Now;
         try { Render(now); } catch (DesktopError) { ControlPresentation.Stop(); return; }
         if (now - moved >= duration && (cueAt < 0 || now - cueAt >= CueDurationMs)) clock.Rest();
@@ -516,15 +540,33 @@ internal sealed class PointerPresenter : Form
         var top = iy - Inset;
 
         graphics.Clear(Color.Transparent);
-        graphics.DrawImage(aura, Inset - AuraOrigin, Inset - AuraOrigin, aura.Width, aura.Height);
-        var tipX = Inset + fx;
-        var tipY = Inset + fy;
-        if (cueAt > 0 && now - cueAt is >= 0 and < CueDurationMs && activeCue != PointerCue.None)
+        var clipped = false;
+        if (virtualCursorMode && viewportClip is Rectangle cr && cr.Width > 0 && cr.Height > 0)
         {
-            DrawCue(now - cueAt, tipX, tipY, renderedScale);
+            if (!cr.Contains(ix, iy)) { Rest(); return; }
+            var localClip = new Rectangle(cr.Left - left, cr.Top - top, cr.Width, cr.Height);
+            if (localClip.Left > 0 || localClip.Top > 0 || localClip.Right < Side || localClip.Bottom < Side)
+            {
+                graphics.SetClip(localClip);
+                clipped = true;
+            }
         }
-        if (virtualCursorMode || !Native.InteractiveDesktop())
-            FillArrowPolygon(tipX, tipY, renderedScale);
+        try
+        {
+            graphics.DrawImage(aura, Inset - AuraOrigin, Inset - AuraOrigin, aura.Width, aura.Height);
+            var tipX = Inset + fx;
+            var tipY = Inset + fy;
+            if (cueAt > 0 && now - cueAt is >= 0 and < CueDurationMs && activeCue != PointerCue.None)
+            {
+                DrawCue(now - cueAt, tipX, tipY, renderedScale);
+            }
+            if (virtualCursorMode || !Native.InteractiveDesktop())
+                FillArrowPolygon(tipX, tipY, renderedScale);
+        }
+        finally
+        {
+            if (clipped) graphics.ResetClip();
+        }
         layer.Present(Handle, left, top, overlayAlpha);
         if (lastFrame > 0 && now - lastFrame < 100) { intervals.Enqueue(now - lastFrame); if (intervals.Count > 240) intervals.Dequeue(); }
         lastFrame = now;

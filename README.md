@@ -50,7 +50,7 @@
 | | Bạn có thể làm gì? |
 | --- | --- |
 | **Điều khiển Desktop mượt 180Hz** | Đọc cây giao diện Windows qua `CUIAutomation8` (`BuildCache`), tự cuộn phần tử khuất tầm nhìn và lái trực tiếp **chuột chính** theo quỹ đạo mượt Minimum-Jerk để click vật lý thật. Viền xanh `#31A8FF` + thanh trạng thái giữ sáng liền mạch suốt cả luồng, không chớp tắt giữa các bước. |
-| **Chrome đang dùng không chiếm chuột** | Mặc định nối thẳng vào **Google Chrome bạn đang mở** (giữ nguyên phiên đăng nhập Facebook, Gmail, Dashboard...) mà không đụng tới tab cá nhân. Trong chế độ này, plugin **tắt viền màn hình** và chỉ vẽ một **con trỏ ảo độc lập 180Hz** bấm bên trong tab công việc — chuột thật của bạn hoàn toàn rảnh tay. |
+| **Chrome đang dùng không chiếm chuột** | Mặc định nối thẳng vào **Google Chrome bạn đang mở** (hoặc tự bật Chrome và **hỏi bạn chọn đúng tài khoản Gmail** nếu máy có nhiều profile). Tắt hẳn viền màn hình, chỉ vẽ **con trỏ ảo 180Hz gói gọn bên trong đúng tab công việc** — tự biến mất ngay nếu bạn chuyển sang tab khác mà không chiếm chuột hay cướp lại tab của bạn. |
 | **Local Windows OCR `0` Token ảnh** | Tích hợp `Windows.Media.Ocr` ngay trong C# đọc chữ và tọa độ nút trực tiếp từ bộ đệm `Windows.Graphics.Capture` trong RAM (~`7–54 ms`) cho cửa sổ mù UIA (DirectX, giả lập Android, Java, RDP, thẻ `<canvas>`, PDF) mà không cần gửi ảnh lớn lên model. |
 | **Hybrid Set-of-Marks &amp; X-Ray** | Kết hợp đánh số phần tử UIA/DOM với nhãn chữ OCR (`annotate: true, include_ocr: true`) chống đè nhãn và tự lọc nút bị thanh sticky header che khuất (`occluded: true`). Khi bị hộp thoại modal chặn, tự trả về chi tiết cửa sổ cản đường và danh sách `candidates` gợi ý. |
 | **Hiểu tiếng Việt &amp; SPA hiện đại** | Tìm nút, ô nhập không phân biệt dấu tiếng Việt (`exact: false`, xử lý cả `đ/Đ` và Unicode tổ hợp/dựng sẵn), điền mượt trình soạn thảo `contenteditable` phức tạp và gom thay đổi giao diện sau thao tác ngay trong 1 vòng gọi (`observe_after: "diff"`). |
@@ -73,7 +73,7 @@ Từ bản cập nhật bảo mật **Chrome 136+ / 144+**, Google khóa cứng 
 
 1. Nếu máy chưa bật sẵn, `caidatnhanh.bat` đã **tự động chép sẵn địa chỉ `chrome://inspect/#remote-debugging` vào Clipboard** — bạn chỉ cần mở tab mới trong Chrome, nhấn **`Ctrl + V`** rồi **`Enter`**.
 2. Tích chọn **Allow remote debugging for this browser instance** (Chrome sẽ tự nhớ cho mọi lần mở sau).
-3. Khi Antigravity kết nối phiên mới, bấm **Allow (Cho phép)** trên hộp thoại xác nhận của Chrome. Khi kết thúc phiên (`end` hoặc bấm `ESC`), plugin chỉ đóng đúng tab công việc vừa mở và giữ nguyên mọi tab cá nhân của bạn.
+3. Lần đầu mở Chrome trong ngày, bấm **Allow (Cho phép)** 1 lần trên hộp thoại xác nhận của Chrome — plugin sẽ **giữ nguyên đường ống kết nối suốt cả ngày làm việc** để không hỏi lại ở các nhiệm vụ sau, và khi xong mỗi việc chỉ đóng đúng tab công việc vừa tạo.
 
 <details>
 <summary><strong>Tùy chọn nâng cao cho lập trình viên (CLI <code>agy-desktop</code> &amp; C ABI)</strong></summary>

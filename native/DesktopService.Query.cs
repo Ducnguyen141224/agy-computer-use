@@ -28,7 +28,7 @@ internal sealed partial class DesktopService
         if (operation == "surface_wait") return WaitSurface(args);
         if (operation == "text_wait") return WaitText(args);
         if (operation == "ocr_wait") return WaitOcrText(args);
-        if (operation == "time_wait") { var clock = Stopwatch.StartNew(); ControlPresentation.Delay(args.Number("timeout_ms", 1000, 0, 10000)); return new { verification = "passed", elapsed_ms = clock.ElapsedMilliseconds }; }
+        if (operation == "time_wait") { var clock = Stopwatch.StartNew(); ControlPresentation.Delay(args.Number("timeout_ms", 1000, 0, 30000)); return new { verification = "passed", elapsed_ms = clock.ElapsedMilliseconds }; }
         if (operation == "notification_wait") return WaitNotification(args);
         if (operation == "watch") return CreateWatch(args);
         if (operation == "wait_event") return WaitEvent(args);
@@ -40,7 +40,7 @@ internal sealed partial class DesktopService
         var properties = new[] { "exists", "visible", "actionable", "value", "name", "role", "automation_id", "class_name", "process_id", "help_text", "enabled", "offscreen", "focused", "checked", "selected", "selected_items", "expanded", "readonly", "text", "selected_text", "bounds", "actions", "scroll_vertical", "scroll_horizontal" };
         if (!properties.Contains(property)) throw new DesktopError("INVALID_ARGUMENT", "Unknown control property.");
         if (operation != "get" && !args.TryGetProperty("equals", out _) && property != "exists") throw new DesktopError("INVALID_ARGUMENT", "is/wait require equals for this property.");
-        var timeout = operation == "wait" ? args.Number("timeout_ms", 3000, 0, 10000) : 0;
+        var timeout = operation == "wait" ? args.Number("timeout_ms", 3000, 0, 30000) : 0;
         var timer = Stopwatch.StartNew();
         object? value;
         bool matches;
@@ -166,7 +166,7 @@ internal sealed partial class DesktopService
     {
         var query = args.Text("query") ?? throw new DesktopError("INVALID_ARGUMENT", "window_wait needs a title/app query.");
         var present = args.Flag("present", true);
-        var timeout = args.Number("timeout_ms", 3000, 0, 10000);
+        var timeout = args.Number("timeout_ms", 3000, 0, 30000);
         var timer = Stopwatch.StartNew();
         JsonElement result;
         do
@@ -183,7 +183,7 @@ internal sealed partial class DesktopService
     {
         var kind = args.Text("surface") ?? throw new DesktopError("INVALID_ARGUMENT", "surface_wait needs a surface kind.");
         var owner = args.Text("window_id") is string id ? GetWindow(id) : null;
-        var timeout = args.Number("timeout_ms", 3000, 0, 10000);
+        var timeout = args.Number("timeout_ms", 3000, 0, 30000);
         var present = args.Flag("present", true);
         var timer = Stopwatch.StartNew();
         JsonElement[] matches;

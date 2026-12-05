@@ -108,7 +108,7 @@ export class DesktopController {
           const toolName = `browser_${sub}`;
           const tool = tools.find(item => item.name === toolName); validateCall(tool, parameters);
           if (sub === 'session' && ['start','end','handoff','resume_handoff','clear_profile'].includes(parameters.operation)) throw new Error('Browser session lifecycle operations must be direct MCP calls, never workflow steps.');
-          if (++steps > (args.max_steps ?? 20)) throw Object.assign(new Error('Workflow step budget exceeded.'), { code: 'STEP_LIMIT' });
+          if (++steps > (args.max_steps ?? 30)) throw Object.assign(new Error('Workflow step budget exceeded.'), { code: 'STEP_LIMIT' });
           if (sub === 'capture' && artifacts.length >= 2) throw new Error('Workflow image budget exceeded.');
           const browserMutates = sub === 'act' || (sub === 'tabs' && ['new','navigate','back','forward','reload','activate','close'].includes(parameters.operation)) || (sub === 'dialog' && ['accept','dismiss'].includes(parameters.operation));
           if (browserMutates) await this.browser.beginWorkflowActivity(controller.signal);
@@ -127,7 +127,7 @@ export class DesktopController {
         if (!['windows','observe','find','act','query','system','capture','read'].includes(method)) throw new Error('This API is unavailable in workflows.');
         const tool = tools.find(item => item.name === `desktop_${method}`); validateCall(tool, parameters);
         if (method === 'system' && ['control_resume','control_start','control_end'].includes(parameters.operation)) throw new Error('Control lifecycle operations must be direct desktop_system calls, never workflow steps.');
-        if (++steps > (args.max_steps ?? 20)) throw Object.assign(new Error('Workflow desktop step budget exceeded.'), { code: 'STEP_LIMIT' });
+        if (++steps > (args.max_steps ?? 30)) throw Object.assign(new Error('Workflow desktop step budget exceeded.'), { code: 'STEP_LIMIT' });
         if (method === 'capture' || method === 'system' && parameters.operation === 'clipboard_get' && (parameters.image || ['auto','image'].includes(parameters.format))) { if (artifacts.length >= 2) throw new Error('Workflow image budget exceeded.'); }
         if (mutates(method, parameters) && this.context.uncertainty) throw Object.assign(new Error('An earlier action has unresolved delivery. Read the UI and reconcile task context before new input.'), { code: 'RECONCILIATION_REQUIRED' });
         let inFlightMutation = mutates(method, parameters);
@@ -153,11 +153,11 @@ export class DesktopController {
         const locked = await this.#native('lease', { operation: 'begin' }, controller.signal); if (!locked.ok) return locked;
         lease = locked.data.token; leaseGeneration = this.bridge.generation;
       }
-      result = await runtime.run(args.code, { timeout_ms: args.timeout_ms ?? 12000, dispatch, signal: controller.signal });
+      result = await runtime.run(args.code, { timeout_ms: args.timeout_ms ?? 25000, dispatch, signal: controller.signal });
       if (this.bridge.userStopped) latch = { code: 'USER_STOPPED', message: 'Escape stopped the workflow. Resume only after a new explicit user instruction.' };
       if (!result.ok || latch) {
         controller.abort(); runtime.close(); this.runtimes.delete(runtimeKey);
-        if ((mutationSent || mutatingInFlight) && !browserMode && !this.context.uncertainty) this.context.uncertain('run', {}, latch?.code ?? result.error?.code ?? 'SCRIPT_ERROR');
+        if (mutatingInFlight && !browserMode && !this.context.uncertainty) this.context.uncertain('run', {}, latch?.code ?? result.error?.code ?? 'SCRIPT_ERROR');
         output = { ok: true, data: { execution_status: 'failed', verification: 'failed', error: latch ?? result.error, steps, elapsed_ms: Date.now() - started, emitted, artifacts, runtime_reset: true, recovery: browserMode ? { scoped_browser: true } : this.context.command({ operation: 'read' }, this.session), replayed_actions: 0 } }; return output;
       }
       output = { ok: true, data: { execution_status: 'completed', result: result.value, emitted, artifacts, steps, elapsed_ms: Date.now() - started, metrics: { native_response_characters: characters, output_policy: 'selected return/emits only; image bytes excluded', token_usage: null }, state_preserved: true, note: 'Completed execution is not proof of task completion. Read explicit postconditions.', replayed_actions: 0 } }; return output;

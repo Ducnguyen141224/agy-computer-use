@@ -34,7 +34,7 @@ internal sealed partial class DesktopService
                 if (args.Text("window_id") == null && args.Text("root_ref") == null) throw new DesktopError("INVALID_ARGUMENT", "ocr needs window_id or root_ref.");
                 if (collectFields.Any(key => args.TryGetProperty(key, out _))) throw new DesktopError("INVALID_ARGUMENT", "Collection fields do not apply to ocr.");
                 if (args.TryGetProperty("root_ref", out _) && args.TryGetProperty("region", out _)) throw new DesktopError("INVALID_ARGUMENT", "Choose root_ref or region for ocr, not both.");
-                if (args.Text("mode") is string ocrMode && ocrMode is not ("window" or "screen")) throw new DesktopError("INVALID_ARGUMENT", "Unsupported ocr mode.");
+                if (args.Text("mode") is string ocrMode && ocrMode is not ("auto" or "window" or "screen")) throw new DesktopError("INVALID_ARGUMENT", "Unsupported ocr mode.");
                 if (args.Text("granularity") is string gran && gran is not ("line" or "word")) throw new DesktopError("INVALID_ARGUMENT", "Unsupported ocr granularity.");
                 _ = args.Number("max_marks", 120, 1, 200);
             }
@@ -62,14 +62,15 @@ internal sealed partial class DesktopService
             {
                 Require("text");
                 if (string.IsNullOrWhiteSpace(args.Text("text", 10000))) throw new DesktopError("INVALID_ARGUMENT", "click_ocr requires non-empty text.");
-                if (new[] { "ref", "x", "y", "mark" }.Any(k => args.TryGetProperty(k, out _))) throw new DesktopError("INVALID_ARGUMENT", "click_ocr uses window_id and text (optional capture_id/index/exact/region/language).");
-                if (args.TryGetProperty("capture_id", out _) && (args.TryGetProperty("region", out _) || args.TryGetProperty("language", out _)))
-                    throw new DesktopError("INVALID_ARGUMENT", "region and language do not apply when reusing an OCR capture_id.");
+                if (new[] { "ref", "x", "y", "mark" }.Any(k => args.TryGetProperty(k, out _))) throw new DesktopError("INVALID_ARGUMENT", "click_ocr uses window_id and text (optional capture_id/index/exact/region/language/mode).");
+                if (args.TryGetProperty("capture_id", out _) && (args.TryGetProperty("region", out _) || args.TryGetProperty("language", out _) || args.TryGetProperty("mode", out _)))
+                    throw new DesktopError("INVALID_ARGUMENT", "region, language and mode do not apply when reusing an OCR capture_id.");
+                if (args.Text("mode") is string clickOcrMode && clickOcrMode is not ("auto" or "window" or "screen")) throw new DesktopError("INVALID_ARGUMENT", "Unsupported click_ocr mode.");
                 _ = args.Number("index", 0, 0, 199);
             }
-            else if (new[] { "exact", "index", "language", "region" }.Any(k => args.TryGetProperty(k, out _)))
+            else if (new[] { "exact", "index", "language", "region", "mode" }.Any(k => args.TryGetProperty(k, out _)))
             {
-                throw new DesktopError("INVALID_ARGUMENT", "exact, index, language and region on desktop_act apply only to click_ocr.");
+                throw new DesktopError("INVALID_ARGUMENT", "exact, index, language, region and mode on desktop_act apply only to click_ocr.");
             }
             if (args.Text("observe_after") is string observeAfter && observeAfter is not ("none" or "diff" or "snapshot")) throw new DesktopError("INVALID_ARGUMENT", "Unsupported observe_after mode.");
             _ = args.Number("settle_ms", 120, 0, 1500);
@@ -139,12 +140,13 @@ internal sealed partial class DesktopService
                 if (args.TryGetProperty("count", out _) && args.TryGetProperty("present", out _)) throw new DesktopError("INVALID_ARGUMENT", "Use count or present, not both.");
                 if (args.TryGetProperty("root_ref", out _) && args.TryGetProperty("region", out _)) throw new DesktopError("INVALID_ARGUMENT", "Choose root_ref or region, not both.");
                 if (args.Text("source") is string src && src is not ("uia" or "ocr" or "auto")) throw new DesktopError("INVALID_ARGUMENT", "Unsupported text_wait source.");
+                if (args.Text("mode") is string waitMode && waitMode is not ("auto" or "window" or "screen")) throw new DesktopError("INVALID_ARGUMENT", "Unsupported ocr_wait mode.");
             }
-            else if (new[] { "source", "language", "region" }.Any(k => args.TryGetProperty(k, out _)))
+            else if (new[] { "source", "mode", "language", "region" }.Any(k => args.TryGetProperty(k, out _)))
             {
-                throw new DesktopError("INVALID_ARGUMENT", "source, language and region on query apply only to text_wait or ocr_wait.");
+                throw new DesktopError("INVALID_ARGUMENT", "source, mode, language and region on query apply only to text_wait or ocr_wait.");
             }
-            _ = args.Number("timeout_ms", 3000, 0, 10000); _ = args.Number("limit", 1000, 1, 12000);
+            _ = args.Number("timeout_ms", 3000, 0, 30000); _ = args.Number("limit", 1000, 1, 12000);
             if (args.Text("predicate") is string predicate && predicate is not ("equals" or "not_equals" or "contains")) throw new DesktopError("INVALID_ARGUMENT", "Unsupported predicate.");
         }
         if (method == "system")

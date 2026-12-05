@@ -40,8 +40,8 @@ export const tools = [
   },
   {
     name: 'desktop_read',
-    description: 'Read visible UIA text or zero-image-token Local Windows OCR (operation=ocr on RAM WGC capture, ~20ms, returning text + bounds + clickable capture_id marks). collect scrolls an explicit ScrollPattern root_ref in bounded chunks; continue reader_id until complete.',
-    inputSchema: object({ operation: { type: 'string', enum: ['snapshot', 'collect', 'ocr'] }, window_id: windowId, root_ref: ref, reader_id: string(120), direction: { type: 'string', enum: ['up', 'down'] }, max_pages: integer(1, 30, 8), max_chars: integer(100, 50000, 16000), budget_ms: integer(200, 8000, 5000), pause_ms: integer(50, 500, 100), mode: { type: 'string', enum: ['window', 'screen'] }, language: string(40), granularity: { type: 'string', enum: ['line', 'word'] }, max_marks: integer(1, 200, 120), region: object({ x: integer(0, 32768), y: integer(0, 32768), width: integer(1, 8192), height: integer(1, 8192) }, ['x', 'y', 'width', 'height']) }, ['operation']),
+    description: 'Read visible UIA text or zero-image-token Local Windows OCR (operation=ocr on RAM capture, ~20-50ms, returning text + bounds + clickable capture_id marks). collect scrolls an explicit ScrollPattern root_ref in bounded chunks; continue reader_id until complete.',
+    inputSchema: object({ operation: { type: 'string', enum: ['snapshot', 'collect', 'ocr'] }, window_id: windowId, root_ref: ref, reader_id: string(120), direction: { type: 'string', enum: ['up', 'down'] }, max_pages: integer(1, 30, 8), max_chars: integer(100, 50000, 16000), budget_ms: integer(200, 8000, 5000), pause_ms: integer(50, 500, 100), mode: { type: 'string', enum: ['auto', 'window', 'screen'] }, language: string(40), granularity: { type: 'string', enum: ['line', 'word'] }, max_marks: integer(1, 200, 120), region: object({ x: integer(0, 32768), y: integer(0, 32768), width: integer(1, 8192), height: integer(1, 8192) }, ['x', 'y', 'width', 'height']) }, ['operation']),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
   },
   {
@@ -56,7 +56,7 @@ export const tools = [
       key: string(50), force: { type: 'boolean' }, to_ref: ref, to_window_id: windowId, to_capture_id: string(100), button: { type: 'string', enum: ['left', 'right', 'middle'] }, count: integer(1, 3), modifiers: { type: 'array', maxItems: 4, items: { type: 'string', enum: ['ctrl', 'alt', 'shift', 'win'] } },
       duration_ms: integer(80, 2000), drop_delay_ms: integer(0, 2000), to_x: integer(0, 1599), to_y: integer(0, 1599), vertical: integer(-2400, 2400), horizontal: integer(-2400, 2400),
       capture_id: string(100), x: integer(0, 1599), y: integer(0, 1599), mark: integer(1, 200),
-      exact: { type: 'boolean' }, index: integer(0, 199), language: string(40),
+      exact: { type: 'boolean' }, index: integer(0, 199), language: string(40), mode: { type: 'string', enum: ['auto', 'window', 'screen'] },
       region: object({ x: integer(0, 32768), y: integer(0, 32768), width: integer(1, 8192), height: integer(1, 8192) }, ['x', 'y', 'width', 'height']),
       auto_scroll: { type: 'boolean', default: true },
       observe_after: { type: 'string', enum: ['none', 'diff', 'snapshot'], default: 'none' },
@@ -97,11 +97,11 @@ export const tools = [
     inputSchema: object({
       operation: { type: 'string', enum: ['get', 'is', 'wait', 'focused', 'window_wait', 'surface_wait', 'notification_wait', 'text_wait', 'ocr_wait', 'time_wait', 'watch', 'wait_event'] },
       app: string(2048), text: string(500), new_only: { type: 'boolean' }, root_ref: ref, depth: integer(1, 50), budget_ms: integer(200, 5000), count: integer(0, 80), exact: { type: 'boolean' },
-      source: { type: 'string', enum: ['uia', 'ocr', 'auto'] }, language: string(40),
+      source: { type: 'string', enum: ['uia', 'ocr', 'auto'] }, mode: { type: 'string', enum: ['auto', 'window', 'screen'] }, language: string(40),
       region: object({ x: integer(0, 32768), y: integer(0, 32768), width: integer(1, 8192), height: integer(1, 8192) }, ['x', 'y', 'width', 'height']),
       action: { type: 'string', enum: ['click', 'type_text', 'set_value', 'clear'] }, ref, window_id: windowId, property: { type: 'string', enum: ['exists', 'visible', 'actionable', 'value', 'name', 'role', 'automation_id', 'class_name', 'process_id', 'help_text', 'enabled', 'offscreen', 'focused', 'checked', 'selected', 'selected_items', 'expanded', 'readonly', 'text', 'selected_text', 'bounds', 'actions', 'scroll_vertical', 'scroll_horizontal'] },
       equals: { type: ['string', 'boolean', 'number'], maxLength: 12000 }, predicate: { type: 'string', enum: ['equals', 'not_equals', 'contains'] },
-      timeout_ms: integer(0, 10000), query: string(200), present: { type: 'boolean' }, token: string(120),
+      timeout_ms: integer(0, 30000), query: string(200), present: { type: 'boolean' }, token: string(120),
       surface: string(40),
       event: { type: 'string', enum: ['window_opened', 'window_closed', 'structure_changed', 'focus_changed', 'app_launched', 'app_terminated', 'surface_appeared', 'surface_dismissed'] }, limit: integer(1, 12000)
     }, ['operation']),
@@ -128,7 +128,7 @@ export const tools = [
   {
     name: 'desktop_run',
     description: 'Run bounded synchronous JavaScript against desktop.* or browser.* APIs (when a browser session is active) in a persistent isolated RAM runtime. Load desktop_help topic runtime first. Variables in state survive successful calls. A first failed step halts execution.',
-    inputSchema: object({ code: string(20000), max_steps: integer(1, 80, 20), timeout_ms: integer(100, 30000, 12000) }, ['code']),
+    inputSchema: object({ code: string(20000), max_steps: integer(1, 120, 30), timeout_ms: integer(100, 90000, 25000) }, ['code']),
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }
   },
   {
@@ -216,10 +216,10 @@ export function validateCall(tool, args) {
     if (isOcrClick) {
       requireKeys('text');
       if (!args.text.trim()) throw new Error('click_ocr requires non-empty text.');
-      if (['ref', 'x', 'y', 'mark'].some(k => args[k] !== undefined)) throw new Error('click_ocr uses window_id and text (optional capture_id/index/exact/region/language).');
-      if (args.capture_id !== undefined && (args.region !== undefined || args.language !== undefined)) throw new Error('region and language do not apply when reusing an OCR capture_id.');
-    } else if (['exact', 'index', 'language', 'region'].some(k => args[k] !== undefined)) {
-      throw new Error('exact, index, language and region on desktop_act apply only to click_ocr.');
+      if (['ref', 'x', 'y', 'mark'].some(k => args[k] !== undefined)) throw new Error('click_ocr uses window_id and text (optional capture_id/index/exact/region/language/mode).');
+      if (args.capture_id !== undefined && (args.region !== undefined || args.language !== undefined || args.mode !== undefined)) throw new Error('region, language and mode do not apply when reusing an OCR capture_id.');
+    } else if (['exact', 'index', 'language', 'region', 'mode'].some(k => args[k] !== undefined)) {
+      throw new Error('exact, index, language, region and mode on desktop_act apply only to click_ocr.');
     }
     if (['drag', 'drag_point'].includes(args.action)) {
       if (args.to_ref !== undefined) {
@@ -259,8 +259,8 @@ export function validateCall(tool, args) {
       if (!args.window_id && !args.root_ref) throw new Error(`${args.operation} needs window_id or root_ref.`);
       if (args.count !== undefined && args.present !== undefined) throw new Error('Use count or present, not both.');
       if (args.root_ref !== undefined && args.region !== undefined) throw new Error('Choose root_ref or region, not both.');
-    } else if (['source', 'language', 'region'].some(k => args[k] !== undefined)) {
-      throw new Error('source, language and region on desktop_query apply only to text_wait or ocr_wait.');
+    } else if (['source', 'mode', 'language', 'region'].some(k => args[k] !== undefined)) {
+      throw new Error('source, mode, language and region on desktop_query apply only to text_wait or ocr_wait.');
     }
     if (args.operation === 'notification_wait' && args.limit > 80) throw new Error('Notification limit cannot exceed 80.');
     if (args.operation === 'notification_wait' && args.new_only && args.present === false) throw new Error('new_only waits for an arrival; omit present=false.');

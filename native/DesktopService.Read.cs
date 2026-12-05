@@ -107,11 +107,12 @@ internal sealed partial class DesktopService
             var rootEntry = args.Text("root_ref") is string ocrRootRef ? Resolve(ocrRootRef) : null;
             var window = GetWindow(args.Text("window_id") ?? rootEntry?.Window.Id);
             if (rootEntry != null && rootEntry.Window.Id != window.Id) throw new DesktopError("INVALID_ARGUMENT", "root_ref belongs to another window.");
-            var mode = args.Text("mode") ?? "window";
+            var requestedMode = args.Text("mode") ?? "auto";
+            var resolvedMode = requestedMode == "auto" ? (IsWindowCleanlyVisibleOnScreen(window) ? "screen" : "window") : requestedMode;
             var granularity = args.Text("granularity") ?? "line";
             if (granularity is not ("line" or "word")) throw new DesktopError("INVALID_ARGUMENT", "granularity must be line or word.");
             var maxMarks = args.Number("max_marks", 120, 1, 200);
-            var (crop, visible, winRect) = CaptureWindowRegionInRam(window, mode, rootEntry, args);
+            var (crop, visible, winRect) = CaptureWindowRegionInRam(window, resolvedMode, rootEntry, args);
             LocalOcr.OcrScanResult scan;
             try
             {
@@ -175,7 +176,7 @@ internal sealed partial class DesktopService
                 text = boundedText,
                 complete = !truncatedText && !truncatedMarks,
                 source = "windows_ocr",
-                mode,
+                mode = resolvedMode,
                 window_id = window.Id,
                 capture_id = capId,
                 expires_in_ms = 10000,
@@ -190,7 +191,7 @@ internal sealed partial class DesktopService
                 image_count = 0,
                 ocr_ms = scan.ElapsedMs,
                 elapsed_ms = clock.ElapsedMilliseconds,
-                scope = mode == "window"
+                scope = resolvedMode == "window"
                     ? "local Windows.Media.Ocr on RAM window capture (zero image tokens; pass capture_id to click_mark or click_ocr)"
                     : "local Windows.Media.Ocr on visible screen pixels (zero image tokens; pass capture_id to click_mark or click_ocr)"
             };

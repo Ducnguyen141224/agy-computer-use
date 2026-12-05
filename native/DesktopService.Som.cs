@@ -172,10 +172,38 @@ internal sealed partial class DesktopService
         return AnnotateBitmap(bitmap, sourceScreenRect, collected, maxMarks, hints);
     }
 
+    private bool IsWindowCleanlyVisibleOnScreen(WindowEntry window)
+    {
+        if (Native.IsIconic(window.Handle) || !Native.IsWindowVisible(window.Handle) || Native.IsCloaked(window.Handle))
+            return false;
+        if (!Native.GetWindowRect(window.Handle, out var r) || r.Width < 40 || r.Height < 40)
+            return false;
+        var vis = Rectangle.Intersect(new Rectangle(r.Left, r.Top, r.Width, r.Height), System.Windows.Forms.SystemInformation.VirtualScreen);
+        if (vis.Width < r.Width * 0.85 || vis.Height < r.Height * 0.85)
+            return false;
+        Span<(int X, int Y)> samples =
+        [
+            (vis.Left + vis.Width / 2, vis.Top + vis.Height / 2),
+            (vis.Left + vis.Width / 4, vis.Top + vis.Height / 4),
+            (vis.Left + vis.Width * 3 / 4, vis.Top + vis.Height / 4),
+            (vis.Left + vis.Width / 4, vis.Top + vis.Height * 3 / 4),
+            (vis.Left + vis.Width * 3 / 4, vis.Top + vis.Height * 3 / 4)
+        ];
+        foreach (var (sx, sy) in samples)
+        {
+            var hit = Native.GetAncestor(Native.WindowFromPoint(new Native.Point(sx, sy)), 2);
+            if (hit != window.Handle && !ControlPresentation.OwnsWindow(hit) && hit != CursorOverlay.WindowHandle)
+                return false;
+        }
+        return true;
+    }
+
     private (Bitmap Crop, Rectangle VisibleScreenRect, Native.Rect WindowRect) CaptureWindowRegionInRam(WindowEntry window, string mode, ElementEntry? rootEntry, JsonElement args)
     {
-        if (mode is not ("window" or "screen")) throw new DesktopError("INVALID_ARGUMENT", "OCR mode must be window or screen.");
-        if (mode == "screen") EnsureForeground(window);
+        if (mode == "auto")
+            mode = IsWindowCleanlyVisibleOnScreen(window) ? "screen" : "window";
+        if (mode is not ("window" or "screen")) throw new DesktopError("INVALID_ARGUMENT", "OCR mode must be auto, window or screen.");
+        if (mode == "screen" && !IsWindowCleanlyVisibleOnScreen(window)) EnsureForeground(window);
         if (Native.IsIconic(window.Handle) || !Native.GetWindowRect(window.Handle, out var rect) || rect.Width <= 0 || rect.Height <= 0)
             throw new DesktopError("WINDOW_MINIMIZED", "Window is minimized or has no capture area.");
 
@@ -271,7 +299,8 @@ internal sealed partial class DesktopService
         }
         else
         {
-            var (crop, visible, winRect) = CaptureWindowRegionInRam(window, "window", null, args);
+            var clickOcrMode = args.Text("mode") ?? "auto";
+            var (crop, visible, winRect) = CaptureWindowRegionInRam(window, clickOcrMode, null, args);
             try
             {
                 scan = LocalOcr.RecognizeBitmap(crop, visible, args.Text("language", 40), args.Number("timeout_ms", 3500, 200, 5000));

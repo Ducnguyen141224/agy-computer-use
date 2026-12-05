@@ -10,7 +10,7 @@ internal sealed partial class DesktopService
         var source = args.Text("source") ?? "uia";
         if (source == "ocr") return WaitOcrText(args);
 
-        var timeout = args.Number("timeout_ms", 3000, 0, 10000);
+        var timeout = args.Number("timeout_ms", 3000, 0, 30000);
         var clock = Stopwatch.StartNew();
         JsonElement found;
         var requested = args.TryGetProperty("count", out var count) ? count.GetInt32() : (int?)null;
@@ -50,7 +50,8 @@ internal sealed partial class DesktopService
         var requested = args.TryGetProperty("count", out var cnt) ? cnt.GetInt32() : (int?)null;
         var present = args.Flag("present", true);
 
-        var (crop, visible, winRect) = CaptureWindowRegionInRam(window, "window", rootEntry, args);
+        var pollMode = args.Text("mode") ?? "auto";
+        var (crop, visible, winRect) = CaptureWindowRegionInRam(window, pollMode, rootEntry, args);
         LocalOcr.OcrScanResult scan;
         try
         {
@@ -83,7 +84,7 @@ internal sealed partial class DesktopService
 
     private object WaitOcrText(JsonElement args)
     {
-        var timeout = args.Number("timeout_ms", 3000, 0, 10000);
+        var timeout = args.Number("timeout_ms", 3000, 0, 30000);
         var clock = Stopwatch.StartNew();
         int lastCount = 0;
         string? lastLang = null;

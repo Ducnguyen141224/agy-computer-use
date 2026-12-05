@@ -59,70 +59,26 @@
 
 ## Hướng dẫn cài đặt
 
-### 1. Yêu cầu hệ thống
+### 1. Cài đặt tự động bằng 1 cú nhấp đúp
 
-- **Hệ điều hành**: Windows 10 (2004 trở lên) hoặc Windows 11 x64 (màn hình desktop đang mở khóa).
-- **Môi trường biên dịch**: [Node.js 22 LTS trở lên](https://nodejs.org/) và [.NET 10 SDK kèm Windows Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
-- **Trình duyệt**: Google Chrome 144+ (cho chế độ nối phiên đăng nhập sẵn) hoặc Microsoft Edge.
+1. Cài sẵn **[Node.js 22 LTS trở lên](https://nodejs.org/)**, **[.NET 10 SDK kèm Windows Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)** và **Google Chrome 144+** (hoặc Edge).
+2. Clone dự án về máy rồi nhấp đúp tệp **[caidatnhanh.bat](caidatnhanh.bat)** (hoặc chạy `.\caidatnhanh.bat` trong terminal).
+3. Trình cài đặt sẽ **tự động làm toàn bộ**: tải thư viện, biên dịch engine C# `.NET 10`, đóng gói và nạp thẳng Plugin (gồm MCP Server, Rules tự nhận diện, Skill và subagent `computer-operator`) vào Antigravity mà không cần chép sửa JSON thủ công. Sau khi báo hoàn tất, bấm **Refresh MCP servers** trong Antigravity là dùng được ngay.
 
-### 2. Cài đặt tự động vào Google Antigravity
+> **Lưu ý khi đổi thư mục**: Plugin tham chiếu trực tiếp tới bộ thực thi tại chỗ của dự án; nếu bạn dời thư mục sang ổ đĩa khác, chỉ cần nhấp đúp lại [caidatnhanh.bat](caidatnhanh.bat) để tự cập nhật đường dẫn.
 
-1. Mở **PowerShell**, clone kho mã nguồn và chạy script thiết lập tự động [setup.ps1](setup.ps1):
+### 2. Cấp quyền kết nối Chrome đang dùng (Chỉ bật 1 lần duy nhất)
 
-```powershell
-git clone https://github.com/Ducnguyen141224/agy-computer-use.git
-cd agy-computer-use
-.\setup.ps1 -Register
-```
+Từ bản cập nhật bảo mật **Chrome 136+ / 144+**, Google khóa cứng việc các phần mềm bên ngoài tự ý bật cổng điều khiển ngầm trên profile cá nhân (nhằm chống mã độc đánh cắp cookie). Vì vậy lần đầu tiên thiết lập máy, bạn cần bật công tắc chính chủ của Chrome:
 
-2. Nếu bạn dùng **Antigravity CLI (`agy`)** để nạp đầy đủ cả gói Plugin (gồm MCP Server, Rules tự động kích hoạt, Skill và Subagent `computer-operator`), chạy thêm:
-
-```powershell
-agy plugin validate .\plugin --strict
-agy plugin install .\plugin
-```
-
-3. Mở **Antigravity**, vào mục quản lý MCP / Plugins và bấm **Refresh MCP servers** để nhận diện trọn bộ 20 công cụ.
-
-> **Lưu ý**: Gói plugin trỏ trực tiếp tới thư mục biên dịch tại chỗ của dự án. Nếu bạn di chuyển thư mục dự án sang ổ đĩa khác, hãy chạy lại `.\setup.ps1 -Register` và `agy plugin install .\plugin`.
-
-### 3. Bật kết nối với Google Chrome đang dùng (Chỉ làm 1 lần)
-
-Để plugin mở tab công việc trực tiếp ngay trên cửa sổ Chrome đã đăng nhập sẵn của bạn:
-
-1. Mở một tab mới trên Google Chrome và truy cập địa chỉ: `chrome://inspect/#remote-debugging`
-2. Tích bật tùy chọn **Allow remote debugging for this browser instance**.
-3. Trong lần đầu tiên Antigravity kết nối vào phiên Chrome, hộp thoại xác nhận bảo mật của Chrome sẽ hiện lên — bấm **Allow (Cho phép)**. Khi xong việc (`browser_session end` hoặc bấm `ESC`), plugin chỉ đóng đúng tab công việc do nó tạo ra và giữ nguyên toàn bộ tab cá nhân của bạn.
+1. Nếu máy chưa bật sẵn, `caidatnhanh.bat` đã **tự động chép sẵn địa chỉ `chrome://inspect/#remote-debugging` vào Clipboard** — bạn chỉ cần mở tab mới trong Chrome, nhấn **`Ctrl + V`** rồi **`Enter`**.
+2. Tích chọn **Allow remote debugging for this browser instance** (Chrome sẽ tự nhớ cho mọi lần mở sau).
+3. Khi Antigravity kết nối phiên mới, bấm **Allow (Cho phép)** trên hộp thoại xác nhận của Chrome. Khi kết thúc phiên (`end` hoặc bấm `ESC`), plugin chỉ đóng đúng tab công việc vừa mở và giữ nguyên mọi tab cá nhân của bạn.
 
 <details>
-<summary><strong>Cấu hình thủ công <code>mcp_config.json</code> hoặc chạy qua CLI / C ABI</strong></summary>
+<summary><strong>Tùy chọn nâng cao cho lập trình viên (CLI <code>agy-desktop</code> &amp; C ABI)</strong></summary>
 
-#### Đăng ký vào đường dẫn cấu hình tùy chỉnh
-
-Nếu bản Antigravity IDE của bạn lưu cấu hình ở đường dẫn riêng, truyền thêm tham số `-ConfigPath` (script giữ nguyên mọi MCP server khác đang có):
-
-```powershell
-.\setup.ps1 -Register -ConfigPath "$env:USERPROFILE\.gemini\antigravity-ide\mcp_config.json"
-```
-
-Hoặc chép nội dung file `antigravity.mcp.json` vừa sinh ra vào khối `mcpServers`:
-
-```json
-{
-  "mcpServers": {
-    "agy-computer-use": {
-      "command": "node",
-      "args": ["D:\\tool\\computer-use-agy\\src\\server.mjs"],
-      "tools": {
-        "desktop_windows": { "eager": true },
-        "browser_session": { "eager": true }
-      }
-    }
-  }
-}
-```
-
-#### Sử dụng qua dòng lệnh CLI (`agy-desktop`) và thư viện C ABI
+Ngoài MCP trong Antigravity, dự án hỗ trợ điều khiển trực tiếp qua dòng lệnh CLI trong RAM hoặc thư viện C ABI (`ffi/bin/agy_desktop.dll`):
 
 ```powershell
 node src/cli.mjs windows --query calculator
@@ -132,7 +88,7 @@ node src/cli.mjs snap-right 'ID_CUA_SO'
 node src/cli.mjs daemon-stop
 ```
 
-Để biên dịch thêm thư viện liên kết động C ABI (`ffi/bin/agy_desktop.dll` qua Zig): chạy `npm run build:ffi` và `npm run test:ffi`.
+Để biên dịch và kiểm thử thư viện C ABI trên Windows x64 (tự tải Zig kiểm tra SHA-256): chạy `npm run build:ffi` và `npm run test:ffi`. Nếu dùng bản IDE có đường dẫn cấu hình riêng, có thể chạy `.\setup.ps1 -Register -ConfigPath "ĐƯỜNG_DẪN_MCP_CONFIG.json"`.
 
 </details>
 

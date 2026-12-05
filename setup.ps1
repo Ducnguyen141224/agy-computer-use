@@ -1,9 +1,11 @@
 [CmdletBinding()]
 param(
     [switch]$Register,
+    [switch]$InstallPlugin,
     [string]$ConfigPath = (Join-Path $env:USERPROFILE '.gemini\antigravity\mcp_config.json')
 )
 $ErrorActionPreference = 'Stop'
+$customConfigBound = $PSBoundParameters.ContainsKey('ConfigPath')
 $projectRoot = $PSScriptRoot
 $nodeCommand = (Get-Command node -ErrorAction Stop).Source
 Get-Command dotnet -ErrorAction Stop | Out-Null
@@ -15,7 +17,14 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Native helper build failed. Install .NET SDK 10 with the Windows Desktop runtime.' }
     & $nodeCommand (Join-Path $projectRoot 'scripts\build-plugin.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'Local plugin packaging failed.' }
-    $server = @{ command = $nodeCommand; args = @((Join-Path $projectRoot 'src\server.mjs')) }
+    $server = @{
+        command = $nodeCommand
+        args = @((Join-Path $projectRoot 'src\server.mjs'))
+        tools = @{
+            desktop_windows = @{ eager = $true }
+            browser_session = @{ eager = $true }
+        }
+    }
     $example = @{ mcpServers = @{ 'agy-computer-use' = $server } }
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     [IO.File]::WriteAllText((Join-Path $projectRoot 'antigravity.mcp.json'), ($example | ConvertTo-Json -Depth 20), $utf8)
@@ -39,8 +48,33 @@ try {
         $resolvedConfig = [IO.Path]::GetFullPath($ConfigPath)
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($resolvedConfig)) | Out-Null
         [IO.File]::WriteAllText($resolvedConfig, ($config | ConvertTo-Json -Depth 100), $utf8)
-        Write-Host "Registered agy-computer-use in $resolvedConfig. Refresh MCP servers in Antigravity."
+        Write-Host "Registered agy-computer-use in $resolvedConfig."
     } else {
-        Write-Host 'Ready. Merge antigravity.mcp.json into your MCP configuration, or run .\setup.ps1 -Register.'
+        Write-Host 'Ready. Run caidatnhanh.bat or .\setup.ps1 -Register -InstallPlugin to install automatically.'
+    }
+    if ($InstallPlugin -and -not $customConfigBound) {
+        $pluginSrc = Join-Path $projectRoot 'plugin'
+        $pluginDst = Join-Path $env:USERPROFILE '.gemini\config\plugins\agy-computer-use'
+        $agyCmd = Get-Command agy -ErrorAction SilentlyContinue
+        $installedViaCli = $false
+        if ($null -ne $agyCmd) {
+            try {
+                & $agyCmd.Source plugin install $pluginSrc | Out-Null
+                if ($LASTEXITCODE -eq 0) { $installedViaCli = $true }
+            } catch {}
+        }
+        if (-not $installedViaCli) {
+            New-Item -ItemType Directory -Force -Path $pluginDst | Out-Null
+            & robocopy $pluginSrc $pluginDst /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw 'Failed to copy plugin bundle to Antigravity plugins directory.' }
+        }
+        Write-Host "Installed Antigravity plugin at $pluginDst."
+        $activePortFile = Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data\DevToolsActivePort'
+        if (Test-Path -LiteralPath $activePortFile) {
+            Write-Host 'Chrome remote debugging: READY (DevToolsActivePort detected).'
+        } else {
+            try { Set-Clipboard -Value 'chrome://inspect/#remote-debugging' } catch {}
+            Write-Host 'Copied "chrome://inspect/#remote-debugging" to Clipboard. Paste (Ctrl+V) in Chrome once and enable "Allow remote debugging for this browser instance".'
+        }
     }
 } finally { Pop-Location }

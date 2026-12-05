@@ -287,3 +287,65 @@ test('v1.2 OCR recovery reads, TaskContext reconciliation, and QuickJS OCR/snap/
     runtime.close();
   }
 });
+
+test('v1.3 QuickJS stateful bindApp and bindTab handles track diff snapshots, tree, paste, selectText, and deliverable tabs', async () => {
+  const calls = [];
+  const runtime = new WorkflowRuntime();
+  try {
+    const res = await runtime.run(`
+      const app = desktop.bindApp('notepad');
+      const t1 = app.tree({ depth: 4 });
+      const d1 = app.observe({ diff: true, depth: 4 });
+      app.paste('@1:2', 'Xin chào Antigravity', { html: '<b>Xin chào</b>' });
+      app.selectText('@1:2', 'Antigravity', { prefix: 'chào ' });
+      app.click('@1:3', { background: true });
+
+      const tab = browser.openTab('https://example.com/editor');
+      const bTree = tab.tree({ include_iframes: true });
+      tab.paste('b2', 'Rich browser paste', { html: '<i>Rich</i>' });
+      tab.selectText('b2', 'browser', { prefix: 'Rich ' });
+      tab.markDeliverable();
+      return {
+        appId: app.id,
+        savedSnap: state.__apps[app.id].lastSnapshot,
+        treeText: t1.tree,
+        tabId: tab.id,
+        bTreeText: bTree.tree,
+        persistedTab: Boolean(state.__tabs[tab.id])
+      };
+    `, {
+      timeout_ms: 4000,
+      dispatch: async (method, json) => {
+        const args = JSON.parse(json);
+        calls.push({ method, args });
+        if (method === 'windows') return { ok: true, data: { windows: [{ id: 'w-77-1-1', app: 'notepad', title: 'Untitled - Notepad', foreground: true }] } };
+        if (method === 'observe' && !args.since) return { ok: true, data: { snapshot: 's-101', complete: true, items: [{ ref: '@1:2', role: 'edit', name: 'Text Editor' }], tree: '[@1:2] edit "Text Editor"' } };
+        if (method === 'observe' && args.since) return { ok: true, data: { snapshot: 's-102', mode: 'diff', complete: true, items: [] } };
+        if (method === 'browser:tabs' && args.operation === 'new') return { ok: true, data: { tab_id: 'tab-77', url: args.url, verification: 'passed' } };
+        if (method === 'browser:read' && args.format === 'tree') return { ok: true, data: { items: [{ ref: 'b2', role: 'textbox', name: 'Composer' }], tree: '[b2] textbox "Composer"' } };
+        return { ok: true, data: { delivery: 'sent', verification: 'passed' } };
+      }
+    });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(res.value, {
+      appId: 'w-77-1-1',
+      savedSnap: 's-102',
+      treeText: '[@1:2] edit "Text Editor"',
+      tabId: 'tab-77',
+      bTreeText: '[b2] textbox "Composer"',
+      persistedTab: true
+    });
+    assert.equal(calls[1].args.format, 'tree');
+    assert.equal(calls[2].args.since, 's-101');
+    assert.equal(calls[3].args.action, 'paste');
+    assert.equal(calls[3].args.html, '<b>Xin chào</b>');
+    assert.equal(calls[4].args.action, 'select_text');
+    assert.equal(calls[5].args.background, true);
+    assert.equal(calls[7].args.include_iframes, true);
+    assert.equal(calls[8].args.action, 'paste');
+    assert.equal(calls[9].args.action, 'select_text');
+    assert.equal(calls[10].args.operation, 'mark_deliverable');
+  } finally {
+    runtime.close();
+  }
+});

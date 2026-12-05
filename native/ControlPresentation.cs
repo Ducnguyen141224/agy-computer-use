@@ -11,10 +11,13 @@ internal static class ControlPresentation
     private static readonly EventWaitHandle Stopped = new(false, EventResetMode.ManualReset,
         "Local\\AgyComputerUse.Stopped." + System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value + ControlScope.Suffix);
     private static readonly HookCallback Callback = Keyboard;
+    private static readonly HookCallback MouseCallback = Mouse;
     private static readonly object hookGate = new();
     private static Thread? hookThread;
     private static uint hookThreadId;
     private static IntPtr hook;
+    private static IntPtr mouseHook;
+    private static string? lastStopReason;
     private static ActivityForm? form;
     private static BannerPresenter? banner;
     private static PointerPresenter? pointer;
@@ -101,6 +104,7 @@ internal static class ControlPresentation
                     ready.Set();
                     return;
                 }
+                mouseHook = SetWindowsHookEx(14, MouseCallback, GetModuleHandle(null), 0);
                 ready.Set();
                 while (GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
                 {
@@ -108,6 +112,7 @@ internal static class ControlPresentation
                     TranslateMessage(ref msg);
                     DispatchMessage(ref msg);
                 }
+                if (mouseHook != IntPtr.Zero) { UnhookWindowsHookEx(mouseHook); mouseHook = IntPtr.Zero; }
                 if (hook != IntPtr.Zero) { UnhookWindowsHookEx(hook); hook = IntPtr.Zero; }
             }) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "AGY Escape hook" };
             hookThread.Start();
@@ -292,7 +297,14 @@ internal static class ControlPresentation
 
     internal static void Check()
     {
-        if (Paused) throw new DesktopError("USER_STOPPED", "Control was stopped with Escape. Inspect the UI; resume only after a new explicit user instruction.", new { delivery = "unknown", resume = "desktop_system control_resume" });
+        if (Paused)
+        {
+            var reason = Volatile.Read(ref lastStopReason) ?? "escape";
+            var msg = reason == "physical_mouse_takeover"
+                ? "Control was stopped because physical user mouse input took over. Inspect the UI; resume only after a new explicit user instruction."
+                : "Control was stopped with Escape. Inspect the UI; resume only after a new explicit user instruction.";
+            throw new DesktopError("USER_STOPPED", msg, new { delivery = "unknown", stop_reason = reason, resume = "desktop_system control_resume" });
+        }
     }
 
     internal static void Delay(int milliseconds) { if (Stopped.WaitOne(Math.Max(0, milliseconds))) Check(); }
@@ -300,6 +312,7 @@ internal static class ControlPresentation
     internal static object Status() => new
     {
         paused = Paused,
+        stop_reason = Paused ? (Volatile.Read(ref lastStopReason) ?? "escape") : null,
         active = Active,
         armed = Armed,
         flow_latched = FlowSustained,
@@ -309,6 +322,7 @@ internal static class ControlPresentation
         pointer_visible = pointer != null && PresentationDispatcher.Run(() => pointer?.Visible == true),
         border = PresentationTheme.EdgeHex,
         escape_to_stop = true,
+        physical_mouse_takeover = mouseHook != IntPtr.Zero,
         idle_hide_ms = IdleHideMs,
         flow_hold_ms = FlowHoldMs,
         visibility_policy = "continuous across active flow until control_end or Escape; pure read-only tasks stay hidden",
@@ -317,11 +331,13 @@ internal static class ControlPresentation
         presentation = form == null ? null : PresentationDispatcher.Run<object>(() => new { border_paints = form.Paints, pointer = pointer?.Metrics() })
     };
 
-    internal static object Resume() { Interlocked.Exchange(ref stopNotified, 0); Stopped.Reset(); return Status(); }
-    internal static void PreserveStop() => Stopped.Set();
+    internal static object Resume() { Volatile.Write(ref lastStopReason, null); Interlocked.Exchange(ref stopNotified, 0); Stopped.Reset(); return Status(); }
+    internal static void PreserveStop() { Volatile.Write(ref lastStopReason, "escape"); Stopped.Set(); }
 
-    internal static void Stop()
+    internal static void Stop(string reason = "escape")
     {
+        if (Interlocked.CompareExchange(ref lastStopReason, reason, null) != null && !Paused)
+            Volatile.Write(ref lastStopReason, reason);
         Interlocked.Exchange(ref taskActive, 0);
         Interlocked.Exchange(ref flowLatched, 0);
         Interlocked.Exchange(ref suppressScreenChrome, 0);
@@ -498,15 +514,37 @@ internal static class ControlPresentation
             var key = Marshal.PtrToStructure<KeyData>(data);
             if (key.Key == 0x1B && key.ExtraInfo != Native.InputTag && (message == new IntPtr(0x100) || message == new IntPtr(0x104)) && Armed)
             {
-                Stop(); return new IntPtr(1);
+                Stop("escape"); return new IntPtr(1);
             }
             if (key.ExtraInfo == Native.InputTag && Paused && (key.Flags & 0x80) == 0) return new IntPtr(1);
         }
         return CallNextHookEx(hook, code, message, data);
     }
 
+    private static IntPtr Mouse(int code, IntPtr message, IntPtr data)
+    {
+        if (code >= 0)
+        {
+            var msg = (int)message;
+            if ((msg == 0x0201 || msg == 0x0204 || msg == 0x0207)
+                && Volatile.Read(ref owners) > 0
+                && Volatile.Read(ref suppressScreenChrome) == 0
+                && ControlScope.Suffix.Length == 0
+                && !Paused)
+            {
+                var mouse = Marshal.PtrToStructure<MouseData>(data);
+                if ((mouse.Flags & 0x03) == 0 && mouse.ExtraInfo != Native.InputTag)
+                {
+                    ThreadPool.QueueUserWorkItem(_ => Stop("physical_mouse_takeover"));
+                }
+            }
+        }
+        return CallNextHookEx(mouseHook, code, message, data);
+    }
+
     private delegate IntPtr HookCallback(int code, IntPtr message, IntPtr data);
     [StructLayout(LayoutKind.Sequential)] private struct KeyData { internal uint Key, Scan, Flags, Time; internal UIntPtr ExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)] private struct MouseData { internal Native.Point Pt; internal uint MouseDataRaw, Flags, Time; internal UIntPtr ExtraInfo; }
     [StructLayout(LayoutKind.Sequential)] private struct Msg { internal IntPtr Hwnd; internal uint Message; internal IntPtr WParam, LParam; internal uint Time; internal Native.Point Pt; }
     [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetWindowsHookEx(int id, HookCallback callback, IntPtr module, uint thread);
     [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hook);

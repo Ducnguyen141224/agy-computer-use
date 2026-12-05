@@ -228,3 +228,86 @@ test('chrome_profile, list_chrome_profiles, and pooled CDP connection reuse acro
     assert.equal(closedBrowser,1);
   } finally {chromium.connectOverCDP=original;}
 });
+
+test('v1.3 browser virtual paste, select_text, tree/iframe snapshot, claim_tab fail-closed, and mark_deliverable preserve user/deliverable tabs', async () => {
+  valid('browser_read', { tab_id: 't', operation: 'snapshot', format: 'tree', include_iframes: true, include_text: false });
+  assert.throws(() => valid('browser_read', { tab_id: 't', operation: 'text', format: 'tree' }));
+  assert.throws(() => valid('browser_read', { tab_id: 't', operation: 'ocr', include_iframes: true }));
+
+  valid('browser_act', { tab_id: 't', action: 'paste', ref: 'b1', text: 'Rich text', html: '<strong>Rich</strong> text' });
+  valid('browser_act', { tab_id: 't', action: 'select_text', ref: 'b1', text: 'world', prefix: 'hello ', suffix: '!' });
+  for (const bad of [
+    { tab_id: 't', action: 'paste', ref: 'b1' },
+    { tab_id: 't', action: 'fill', ref: 'b1', text: 'x', html: '<b>x</b>' },
+    { tab_id: 't', action: 'select_text', ref: 'b1', text: '' },
+    { tab_id: 't', action: 'click', ref: 'b1', prefix: 'a' }
+  ]) assert.throws(() => valid('browser_act', bad));
+
+  valid('browser_tabs', { operation: 'list_user_tabs' });
+  valid('browser_tabs', { operation: 'claim_tab', candidate_id: 'utab-1', expected_url: 'https://example.com/doc', expected_title: 'My Doc' });
+  valid('browser_tabs', { operation: 'mark_deliverable', tab_id: 'tab-1', keep_open: true });
+  for (const badTab of [
+    { operation: 'list_user_tabs', tab_id: 'tab-1' },
+    { operation: 'claim_tab', candidate_id: 'utab-1', expected_url: 'https://example.com/doc' },
+    { operation: 'info', tab_id: 'tab-1', keep_open: true }
+  ]) assert.throws(() => valid('browser_tabs', badTab));
+
+  const makeMockPage = (url, title) => {
+    let closed = false;
+    return {
+      url: () => url,
+      title: async () => title,
+      isClosed: () => closed,
+      async close() { closed = true; },
+      async goto(nextUrl) { url = nextUrl; },
+      async evaluate() { return { wx: 0, wy: 0, ww: 1000, wh: 800, title }; },
+      context: () => context,
+      on() {}, once() {}, removeListener() {}
+    };
+  };
+  const userPage = makeMockPage('https://example.com/dashboard', 'User Dashboard');
+  const tempWorkPage = makeMockPage('about:blank', 'Temp');
+  const deliverablePage = makeMockPage('about:blank', 'Report');
+  let newIdx = 0;
+  const newPages = [tempWorkPage, deliverablePage];
+  const context = {
+    setDefaultTimeout() {}, setDefaultNavigationTimeout() {},
+    pages: () => [userPage],
+    async newPage() { return newPages[newIdx++]; },
+    async newCDPSession() { return { on() {}, async send() {}, async detach() {} }; },
+    on() {}, off() {}
+  };
+  let connected = true;
+  const browser = { isConnected: () => connected, contexts: () => [context], on() {}, off() {}, async close() { connected = false; } };
+  const bridge = { userStopped: false, closed: false, async request() { return { ok: true, data: {} }; } };
+  const original = chromium.connectOverCDP;
+  chromium.connectOverCDP = async () => browser;
+  const controller = new BrowserController(bridge);
+  try {
+    assert.equal((await controller.request('browser_session', { operation: 'start' })).ok, true);
+    const listed = await controller.request('browser_tabs', { operation: 'list_user_tabs' });
+    assert.equal(listed.ok, true);
+    assert.equal(listed.data.user_tabs.length, 1);
+    const cid = listed.data.user_tabs[0].candidate_id;
+
+    const mismatch = await controller.request('browser_tabs', { operation: 'claim_tab', candidate_id: cid, expected_url: 'https://example.com/dashboard', expected_title: 'Wrong Title' });
+    assert.equal(mismatch.ok, false);
+    assert.equal(mismatch.error.code, 'CLAIM_MISMATCH');
+
+    const claimed = await controller.request('browser_tabs', { operation: 'claim_tab', candidate_id: cid, expected_url: 'https://example.com/dashboard', expected_title: 'User Dashboard' });
+    assert.equal(claimed.ok, true);
+    assert.equal(claimed.data.claimed_user_tab, true);
+
+    const tTemp = await controller.request('browser_tabs', { operation: 'new', url: 'https://example.com/temp' });
+    const tDeliv = await controller.request('browser_tabs', { operation: 'new', url: 'https://example.com/report' });
+    await controller.request('browser_tabs', { operation: 'mark_deliverable', tab_id: tDeliv.data.tab_id });
+    assert.ok(tTemp.ok && tDeliv.ok);
+
+    await controller.request('browser_session', { operation: 'end' });
+    assert.equal(userPage.isClosed(), false, 'Claimed user tab must never be closed on session end');
+    assert.equal(deliverablePage.isClosed(), false, 'Deliverable tab must remain open on session end');
+    assert.equal(tempWorkPage.isClosed(), true, 'Temporary agent work tab must close on session end');
+  } finally {
+    chromium.connectOverCDP = original;
+  }
+});

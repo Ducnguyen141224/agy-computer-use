@@ -20,7 +20,7 @@
   <a href="https://github.com/Ducnguyen141224/agy-computer-use/releases/tag/v1.2.0"><img src="docs/assets/badges/release-v1.2.0.svg" alt="Plugin Antigravity Windows v1.2.0"></a>
 </p>
 
-<p align="center"><strong>v1.2.0</strong> · 20 công cụ MCP · Chuyển động 120–240 Hz không chớp · Local OCR ~7–54 ms · 100% trong RAM</p>
+<p align="center"><strong>v1.3.0</strong> · 20 công cụ MCP · Chuyển động 120–240 Hz không chớp · Local OCR ~7–54 ms · 100% trong RAM</p>
 
 <p align="center">
   <a href="https://github.com/Ducnguyen141224/agy-computer-use/releases/tag/v1.2.0">Trang phát hành</a> ·
@@ -49,13 +49,14 @@
 
 | | Bạn có thể làm gì? |
 | --- | --- |
-| **Điều khiển Desktop mượt 180Hz** | Đọc cây giao diện Windows qua `CUIAutomation8` (`BuildCache`), tự cuộn phần tử khuất tầm nhìn và lái trực tiếp **chuột chính** theo quỹ đạo mượt Minimum-Jerk để click vật lý thật. Viền xanh `#31A8FF` + thanh trạng thái giữ sáng liền mạch suốt cả luồng, không chớp tắt giữa các bước. |
-| **Chrome đang dùng không chiếm chuột** | Mặc định nối thẳng vào **Google Chrome bạn đang mở** (hoặc tự bật Chrome và **hỏi bạn chọn đúng tài khoản Gmail** nếu máy có nhiều profile). Tắt hẳn viền màn hình, chỉ vẽ **con trỏ ảo 180Hz gói gọn bên trong đúng tab công việc** — tự biến mất ngay nếu bạn chuyển sang tab khác mà không chiếm chuột hay cướp lại tab của bạn. |
+| **Điều khiển Desktop mượt 180Hz &amp; UIA chạy ngầm** | Đọc cây giao diện phân cấp gọn (`format: "tree"`, tự gộp cả popup/dialog con) qua `CUIAutomation8`, hỗ trợ chạy ngầm `background: true` không cướp tiêu điểm, hoặc lái trực tiếp **chuột chính** với viền xanh `#31A8FF` + thanh trạng thái `Antigravity is using your computer · ESC to cancel` giữ sáng liền mạch suốt cả luồng. |
+| **Chrome đang dùng không chiếm chuột** | Mặc định nối thẳng vào **Google Chrome bạn đang mở** (bật sẵn CDP Focus Emulation cho tab nền, hỗ trợ `claim_tab` fail-closed và `mark_deliverable` giữ mở tab kết quả). Tắt hẳn viền màn hình, chỉ vẽ **con trỏ ảo 180Hz gói gọn bên trong đúng tab công việc** — tự biến mất ngay nếu bạn chuyển sang tab khác. |
+| **Dán thông minh bảo toàn Clipboard &amp; Chọn chữ** | Hỗ trợ `paste` đa định dạng (`text` + `HTML Format`) tự động sao lưu và khôi phục nguyên trạng clipboard của bạn trên Desktop (hoặc dán ảo `ClipboardEvent` 0-clipboard trên Chrome), kèm `select_text` chọn chính xác cụm từ theo `prefix`/`suffix`. |
 | **Local Windows OCR `0` Token ảnh** | Tích hợp `Windows.Media.Ocr` ngay trong C# đọc chữ và tọa độ nút trực tiếp từ bộ đệm `Windows.Graphics.Capture` trong RAM (~`7–54 ms`) cho cửa sổ mù UIA (DirectX, giả lập Android, Java, RDP, thẻ `<canvas>`, PDF) mà không cần gửi ảnh lớn lên model. |
 | **Hybrid Set-of-Marks &amp; X-Ray** | Kết hợp đánh số phần tử UIA/DOM với nhãn chữ OCR (`annotate: true, include_ocr: true`) chống đè nhãn và tự lọc nút bị thanh sticky header che khuất (`occluded: true`). Khi bị hộp thoại modal chặn, tự trả về chi tiết cửa sổ cản đường và danh sách `candidates` gợi ý. |
-| **Hiểu tiếng Việt &amp; SPA hiện đại** | Tìm nút, ô nhập không phân biệt dấu tiếng Việt (`exact: false`, xử lý cả `đ/Đ` và Unicode tổ hợp/dựng sẵn), điền mượt trình soạn thảo `contenteditable` phức tạp và gom thay đổi giao diện sau thao tác ngay trong 1 vòng gọi (`observe_after: "diff"`). |
-| **Gộp luồng bằng QuickJS trong RAM** | Chạy liền mạch chuỗi 10–20 thao tác qua `desktop_run` (`desktop.*` và `browser.*` trong sandbox QuickJS/WASM 32 MiB) chỉ với 1 lần gọi MCP, giữ biến `state` xuyên suốt phiên mà không ghi bất kỳ ảnh chụp hay log nào ra ổ cứng. |
-| **Tự động nhận diện &amp; Dừng khẩn cấp `ESC`** | Kèm sẵn bộ Rules, Skill và subagent `computer-operator` để Antigravity tự biết khi nào cần gọi plugin. Bấm phím **`ESC`** bất kỳ lúc nào để ngắt toàn bộ thao tác ngay lập tức (`USER_STOPPED`); hỗ trợ `handoff` nhường quyền khi bạn tự nhập 2FA hoặc mật khẩu. |
+| **Hiểu tiếng Việt &amp; SPA hiện đại** | Tìm nút, ô nhập không phân biệt dấu tiếng Việt (`exact: false`, xử lý cả `đ/Đ` và Unicode tổ hợp/dựng sẵn), duyệt xuyên `iframe` (`include_iframes: true`), điền mượt `contenteditable` phức tạp và gom thay đổi giao diện sau thao tác (`observe_after: "diff"`). |
+| **Gộp luồng bằng QuickJS Stateful Handles** | Chạy liền mạch chuỗi 20–60 thao tác qua `desktop_run` với đối tượng giữ trạng thái `desktop.bindApp()` / `browser.openTab()` / `browser.bindTab()` trong sandbox QuickJS/WASM 32 MiB chỉ với 1 lần gọi MCP, không ghi bất kỳ ảnh chụp hay log nào ra ổ cứng. |
+| **Dừng tức thì bằng `ESC` hoặc Chuột thật** | Kèm sẵn bộ Rules, Skill và subagent `computer-operator`. Bấm phím **`ESC`** hoặc **chủ động bấm chuột thật** trong lúc lái Desktop để Antigravity nhường quyền ngay lập tức (`USER_STOPPED`); hỗ trợ `handoff` khi bạn tự nhập 2FA hoặc mật khẩu. |
 
 ## Hướng dẫn cài đặt
 

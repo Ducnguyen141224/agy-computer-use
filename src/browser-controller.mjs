@@ -55,19 +55,8 @@ function buildDiacriticRegex(query) {
   try { return pattern ? new RegExp(pattern, 'iu') : null; } catch { return null; }
 }
 
-const browserCaption = (action, targetName, direction = null) => {
-  const scrollVerb = direction === 'up' ? 'đang cuộn lên' : direction === 'down' ? 'đang cuộn xuống' : direction === 'left' ? 'đang cuộn trái' : direction === 'right' ? 'đang cuộn phải' : null;
-  const verbs = {
-    click: 'đang bấm', right_click: 'đang chuột phải', double_click: 'đang nháy đúp', hover: 'đang di chuột',
-    fill: 'đang nhập liệu', clear: 'đang xóa nội dung', type: 'đang gõ', press: 'đang nhấn phím', check: 'đang chọn', uncheck: 'đang bỏ chọn',
-    scroll_option: 'đang chọn mục', select_option: 'đang chọn mục', scroll: scrollVerb ?? 'đang cuộn trang', mouse_wheel: scrollVerb ?? 'đang cuộn chuột',
-    drag: 'đang kéo thả', drag_point: 'đang kéo thả', click_point: 'đang bấm điểm', mouse_move: 'đang di chuột', click_mark: 'đang bấm mục', click_ocr: 'đang bấm chữ'
-  };
-  const verb = verbs[action] ?? 'đang thao tác';
-  const clean = String(targetName ?? '').replace(/\s+/g, ' ').trim();
-  const short = clean.length > 22 ? clean.slice(0, 21).trimEnd() + '…' : clean;
-  return short ? `AGY ${verb} ${short}  ·  ESC để dừng` : `AGY ${verb}  ·  ESC để dừng`;
-};
+const DEFAULT_BANNER_CAPTION = 'Antigravity is using your computer  ·  ESC to cancel';
+const browserCaption = () => DEFAULT_BANNER_CAPTION;
 
 const normalizeKeyPart = part => ({
   Ctrl: 'Control', Esc: 'Escape', Up: 'ArrowUp', Down: 'ArrowDown', Left: 'ArrowLeft', Right: 'ArrowRight'
@@ -115,6 +104,7 @@ export class BrowserController {
     this.cachedAttachedBrowser = null; this.cachedAttachedEndpoint = null;
     this.sessionCleanupListeners = null;
     this.stopWaiters = new Set();
+    this.userCandidates = new Map(); this.pageCandidateIds = new WeakMap(); this.candidateSeq = 0;
   }
   get active() { return (this.browser ? this.browser.isConnected() : !this.contextClosed) && !!this.context; }
   #profilesRoot() { return join(process.env.LOCALAPPDATA ?? tmpdir(), 'agy-computer-use', 'profiles'); }
@@ -140,7 +130,7 @@ export class BrowserController {
       headless: this.headless, profile: this.persistentProfile ?? null, persistent_profile: !!this.persistentProfile, handoff: this.handoff,
       tab_count: [...this.tabs.values()].filter(tab => !tab.page.isClosed()).length, stop_reason: this.interrupted,
       transport: this.attached ? 'Chrome user-approved CDP; existing login' : this.persistentProfile ? 'Playwright pipe; isolated agent work profile' : 'Playwright pipe; owned temporary browser profile',
-      personal_profile_attached: this.attached && this.active, existing_personal_tabs_exposed: false, desktop_fallback: false, memory_only_content: true
+      personal_profile_attached: this.attached && this.active, existing_personal_tabs_exposed: [...this.tabs.values()].some(tab => tab.claimedUserTab && !tab.page.isClosed()), desktop_fallback: false, memory_only_content: true
     };
   }
 
@@ -230,6 +220,23 @@ export class BrowserController {
       if (name === 'browser_tabs' && args.operation === 'list') {
         this.#connected(); return { ok: true, data: { ...this.#summary(), tabs: await Promise.all([...this.tabs.values()].filter(tab => !tab.page.isClosed()).map(tab => this.#tabInfo(tab))) } };
       }
+      if (name === 'browser_tabs' && args.operation === 'list_user_tabs') {
+        this.#connected();
+        if (!this.attached) return { ok: true, data: { ...this.#summary(), user_tabs: [] } };
+        const userTabs = [];
+        for (const page of (this.context?.pages?.() ?? []).slice(0, 60)) {
+          if (page.isClosed() || this.pages.has(page)) continue;
+          let cleanUrl;
+          try { cleanUrl = browserUrl(page.url()); } catch { continue; }
+          if (cleanUrl === 'about:blank') continue;
+          let cid = this.pageCandidateIds.get(page);
+          if (!cid) { cid = 'utab-' + (++this.candidateSeq); this.pageCandidateIds.set(page, cid); }
+          this.userCandidates.set(cid, page);
+          const title = bounded(await page.title().catch(() => ''), 300);
+          userTabs.push({ candidate_id: cid, url: bounded(cleanUrl, 4000), title });
+        }
+        return { ok: true, data: { ...this.#summary(), user_tabs: userTabs } };
+      }
       if (args.tab_id) {
         const allowUnmanaged = name === 'browser_tabs' && ['adopt', 'close', 'info'].includes(args.operation);
         const allowNonHttp = allowUnmanaged || (name === 'browser_tabs' && ['navigate', 'back', 'forward', 'reload', 'reconcile'].includes(args.operation));
@@ -270,7 +277,7 @@ export class BrowserController {
           cancelled = code;
           // Closing only the active mutating target or newly-created page prevents killing healthy tabs on read/preflight timeouts.
           const cleanup = code === 'TAB_CLOSED' ? null : (entry
-            ? (mutating || code === 'USER_STOPPED' ? entry.page.close({ runBeforeUnload: false }) : null)
+            ? (!entry.claimedUserTab && (mutating || code === 'USER_STOPPED') ? entry.page.close({ runBeforeUnload: false }) : null)
             : (createdPage ? createdPage.close({ runBeforeUnload: false }) : (name === 'browser_session' || code === 'USER_STOPPED' ? this.stop(code) : null)));
           cancelledCleanup = cleanup ? Promise.resolve(cleanup).catch(() => {}) : null;
           reject(new BrowserError(code, code === 'TAB_CLOSED' ? 'This tab is closed. It was not replaced with the active tab.' : code === 'BROWSER_TIMEOUT' ? 'Browser operation exceeded its time budget; no action was replayed.' : 'Browser operation was cancelled; no action was replayed.', { delivery: mutating ? 'unknown' : 'not_sent' }));
@@ -476,6 +483,7 @@ export class BrowserController {
       });
       await cdp.send('Page.enable');
       await cdp.send('Runtime.enable');
+      await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
       await cdp.send('Runtime.addBinding', { name: '__agyVis', executionContextName: worldName });
       await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: hookSource, worldName });
       const tree = await cdp.send('Page.getFrameTree').catch(() => null);
@@ -519,14 +527,41 @@ export class BrowserController {
     const stamp = entry.stamp; entry.stamp = null;
     if (stamp) void stamp.evaluate(state => state.observer.disconnect()).catch(() => {}).finally(() => stamp.dispose().catch(() => {}));
   }
-  async #tabInfo(entry) { return { tab_id: entry.id, url: bounded(entry.page.url(), 4000), title: entry.dialog ? '' : bounded(await entry.page.title().catch(() => ''), 300), managed: entry.managed, closed: entry.page.isClosed(), dialog: !!entry.dialog, uncertain_delivery: !!entry.uncertain }; }
+  async #tabInfo(entry) { return { tab_id: entry.id, url: bounded(entry.page.url(), 4000), title: entry.dialog ? '' : bounded(await entry.page.title().catch(() => ''), 300), managed: entry.managed, ...(entry.claimedUserTab ? { claimed_user_tab: true } : {}), ...(entry.keepOpen ? { keep_open: true } : {}), closed: entry.page.isClosed(), dialog: !!entry.dialog, uncertain_delivery: !!entry.uncertain }; }
   #ready(entry) { if (entry.dialog) fail('BROWSER_DIALOG_OPEN', 'Resolve this tab dialog first.'); if (entry.uncertain) fail('RECONCILIATION_REQUIRED', 'Read this tab and reconcile its uncertain delivery first.'); }
   async #tabs(args, entry, timeout, dispatched, onNewPage) {
     const operation = args.operation;
+    if (operation === 'claim_tab') {
+      if (!this.attached) fail('INVALID_ARGUMENT', 'claim_tab applies only when attached to existing Chrome.');
+      if ([...this.tabs.values()].filter(tab => !tab.page.isClosed()).length >= 16) fail('TAB_LIMIT', 'Close an owned tab before claiming another.');
+      const candidate = this.userCandidates.get(args.candidate_id);
+      if (!candidate || candidate.isClosed()) fail('CLAIM_MISMATCH', 'Candidate user tab is missing or closed. Call list_user_tabs again.');
+      if (this.pages.has(candidate)) fail('TAB_ALREADY_CLAIMED', 'This tab is already registered in the current browser session.');
+      const expectedUrl = browserUrl(args.expected_url);
+      let liveUrl;
+      try { liveUrl = browserUrl(candidate.url()); } catch { fail('CLAIM_MISMATCH', 'Candidate user tab is not on a supported HTTP(S) URL.'); }
+      const liveTitle = await candidate.title().catch(() => '');
+      if (liveUrl !== expectedUrl || liveTitle !== args.expected_title) {
+        fail('CLAIM_MISMATCH', 'User tab URL or title changed before claim. Verify with list_user_tabs; fail-closed without claiming.', {
+          live_url: bounded(liveUrl, 4000),
+          live_title: bounded(liveTitle, 300)
+        });
+      }
+      await dispatched(DEFAULT_BANNER_CAPTION);
+      const claimed = this.#register(candidate, true);
+      if (!claimed) fail('TAB_LIMIT', 'Owned-tab limit was reached.');
+      claimed.claimedUserTab = true;
+      claimed.keepOpen = true;
+      return { ...await this.#tabInfo(claimed), verification: 'passed', delivery: 'sent' };
+    }
+    if (operation === 'mark_deliverable') {
+      entry.keepOpen = args.keep_open ?? true;
+      return { ...await this.#tabInfo(entry), deliverable: entry.keepOpen, verification: 'passed' };
+    }
     if (operation === 'new') {
       if ([...this.tabs.values()].filter(tab => !tab.page.isClosed()).length >= 16) fail('TAB_LIMIT', 'Close an owned tab before opening another.');
       const url = browserUrl(args.url ?? 'about:blank');
-      await dispatched('AGY đang mở tab  ·  ESC để dừng');
+      await dispatched(DEFAULT_BANNER_CAPTION);
       let page = null;
       this.creatingTab = true;
       try {
@@ -535,6 +570,7 @@ export class BrowserController {
       } finally { this.creatingTab = false; }
       await onNewPage?.(page); entry = this.#register(page, true);
       if (!entry) fail('TAB_LIMIT', 'This new tab was closed because the owned-tab limit was reached.');
+      if (args.keep_open === true) entry.keepOpen = true;
       try { await page.goto(url, { waitUntil: 'domcontentloaded', timeout }); } catch { entry.uncertain = { code: 'NAVIGATION_FAILED' }; return { ...await this.#tabInfo(entry), verification: 'failed', delivery: 'sent', reason: 'Navigation was not confirmed. Inspect this exact tab; it was not recreated.' }; }
       if (!this.headless && this.bridge.child && !this.bridge.closed) {
         const m = await page.evaluate(() => ({ wx: window.screenX, wy: window.screenY, ww: window.outerWidth, wh: window.outerHeight, title: document.title })).catch(() => null);
@@ -544,14 +580,14 @@ export class BrowserController {
     }
     if (operation === 'info') return this.#tabInfo(entry);
     if (operation === 'adopt') { browserUrl(entry.page.url()); entry.managed = true; return this.#tabInfo(entry); }
-    if (operation === 'close') { await dispatched('AGY đang đóng tab  ·  ESC để dừng'); await entry.page.close({ runBeforeUnload: false }); return { tab_id: entry.id, closed: true, verification: 'passed' }; }
+    if (operation === 'close') { await dispatched(DEFAULT_BANNER_CAPTION); await entry.page.close({ runBeforeUnload: false }); return { tab_id: entry.id, closed: true, verification: 'passed' }; }
     if (operation === 'reconcile') {
       if (!entry.uncertain || !entry.freshRead) fail('FRESH_READ_REQUIRED', 'Inspect this tab after its uncertain action before reconciling.');
       entry.uncertain = null; return { tab_id: entry.id, reconciled: true, note: args.recovery_note };
     }
     this.#ready(entry);
     if (operation === 'activate') {
-      await dispatched('AGY đang chuyển tab  ·  ESC để dừng');
+      await dispatched(DEFAULT_BANNER_CAPTION);
       if (this.presentedTabId && this.presentedTabId !== entry.id && this.bridge.child && !this.bridge.closed) {
         void this.bridge.request('presentation', { operation: 'tab_visibility', tab_id: this.presentedTabId, visible: false }).catch(() => {});
       }
@@ -559,10 +595,10 @@ export class BrowserController {
       entry.tabVisible = true;
       return { ...await this.#tabInfo(entry), activation_requested: true };
     }
-    if (operation === 'navigate') { const url = browserUrl(args.url); await dispatched('AGY đang mở trang  ·  ESC để dừng'); await entry.page.goto(url, { waitUntil: 'domcontentloaded', timeout }); }
-    if (operation === 'back') { await dispatched('AGY đang quay lại  ·  ESC để dừng'); await entry.page.goBack({ waitUntil: 'domcontentloaded', timeout }); }
-    if (operation === 'forward') { await dispatched('AGY đang tiến tới  ·  ESC để dừng'); await entry.page.goForward({ waitUntil: 'domcontentloaded', timeout }); }
-    if (operation === 'reload') { await dispatched('AGY đang tải lại  ·  ESC để dừng'); await entry.page.reload({ waitUntil: 'domcontentloaded', timeout }); }
+    if (operation === 'navigate') { const url = browserUrl(args.url); await dispatched(DEFAULT_BANNER_CAPTION); await entry.page.goto(url, { waitUntil: 'domcontentloaded', timeout }); }
+    if (operation === 'back') { await dispatched(DEFAULT_BANNER_CAPTION); await entry.page.goBack({ waitUntil: 'domcontentloaded', timeout }); }
+    if (operation === 'forward') { await dispatched(DEFAULT_BANNER_CAPTION); await entry.page.goForward({ waitUntil: 'domcontentloaded', timeout }); }
+    if (operation === 'reload') { await dispatched(DEFAULT_BANNER_CAPTION); await entry.page.reload({ waitUntil: 'domcontentloaded', timeout }); }
     return { ...await this.#tabInfo(entry), verification: 'passed', delivery: 'sent' };
   }
   #frame(entry, id) {
@@ -1105,7 +1141,13 @@ export class BrowserController {
               }
             }
             const occluded = isOccludedInViewport(el, box);
-            return { tag, type, role, name: name.slice(0, 500), password, value, checked: typeof el.checked === 'boolean' ? el.checked : undefined, disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true', occluded, visible: true, href: el.closest('a[href]')?.href ?? null, bounds: { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) } };
+            let depth = 0;
+            for (let p = el.parentElement; p && p !== rootEl && depth < 8; p = p.parentElement) {
+              const pt = p.tagName.toLowerCase(), pr = p.getAttribute('role');
+              if (['nav','main','header','footer','aside','section','article','form','dialog','fieldset','ul','ol','table','menu'].includes(pt)
+                || ['dialog','navigation','main','region','form','menu','listbox','tablist','toolbar','tree','grid'].includes(pr)) depth++;
+            }
+            return { tag, type, role, name: name.slice(0, 500), password, value, checked: typeof el.checked === 'boolean' ? el.checked : undefined, disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true', occluded, depth, visible: true, href: el.closest('a[href]')?.href ?? null, bounds: { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) } };
           };
           const visitInteractive = child => {
             if (overflow) return;
@@ -1140,6 +1182,7 @@ export class BrowserController {
         await elementsHandle.dispose();
         await batch.dispose();
         const items = [];
+        const itemDepths = [];
         const snapMap = new Map();
         for (let i = 0; i < infos.length; i++) {
           const prop = props.get(String(i));
@@ -1154,6 +1197,7 @@ export class BrowserController {
           if (info.password) item.password = true;
           item.bounds = info.bounds;
           items.push(item);
+          itemDepths.push({ depth: info.depth ?? 0, frameLabel: null });
           const key = item.role + '|' + item.name + '|' + item.bounds.x + ',' + item.bounds.y;
           if (!snapMap.has(key)) snapMap.set(key, item);
         }
@@ -1161,7 +1205,89 @@ export class BrowserController {
           const idx = Number(k);
           if (!Number.isInteger(idx) || idx < 0 || idx >= infos.length) await prop.dispose().catch(() => {});
         }
-        result.items = items; result.controls_complete = complete;
+        let iframesComplete = true;
+        if (args.include_iframes === true && !args.ref && !args.locator && items.length < limit) {
+          const childFrames = entry.page.frames().filter(f => f !== entry.page.mainFrame() && !f.isDetached()).slice(0, 10);
+          for (const cf of childFrames) {
+            if (items.length >= limit) { iframesComplete = false; break; }
+            try {
+              const fe = await cf.frameElement().catch(() => null);
+              const fBox = fe ? await fe.boundingBox().catch(() => null) : null;
+              await fe?.dispose?.().catch(() => {});
+              if (!fBox || fBox.width < 4 || fBox.height < 4) continue;
+              let fid = entry.frameIds.get(cf);
+              if (!fid) { fid = 'frame-' + randomUUID(); entry.frameIds.set(cf, fid); entry.frames.set(fid, cf); }
+              const rem = limit - items.length;
+              const fBatch = await cf.evaluateHandle(({ selector, rem }) => {
+                const found = [];
+                const doc = document;
+                const els = doc.querySelectorAll(selector);
+                for (let i = 0; i < els.length && found.length < rem && i < 160; i++) {
+                  const el = els[i];
+                  const box = el.getBoundingClientRect();
+                  if (box.width <= 0 || box.height <= 0) continue;
+                  const style = getComputedStyle(el);
+                  if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) continue;
+                  found.push(el);
+                }
+                return found;
+              }, { selector, rem }).catch(() => null);
+              if (!fBatch) continue;
+              const fProps = await fBatch.getProperties();
+              await fBatch.dispose();
+              const fLabel = cf.name() || bounded(cf.url(), 80) || fid;
+              for (const [, fProp] of fProps) {
+                const fh = fProp.asElement();
+                if (!fh || items.length >= limit) { await fProp.dispose().catch(() => {}); continue; }
+                const fInfo = await fh.evaluate(elementInfo).catch(() => null);
+                if (!fInfo) { await fh.dispose().catch(() => {}); continue; }
+                const adjBounds = {
+                  x: Math.round(fBox.x + fInfo.bounds.x),
+                  y: Math.round(fBox.y + fInfo.bounds.y),
+                  width: fInfo.bounds.width,
+                  height: fInfo.bounds.height
+                };
+                const fItem = { ref: this.#ref(entry, fh, fInfo), role: fInfo.role, name: fInfo.name, frame_id: fid };
+                if (fInfo.value !== undefined) fItem.value = fInfo.value;
+                if (fInfo.checked !== undefined) fItem.checked = fInfo.checked;
+                if (fInfo.disabled) fItem.disabled = true;
+                if (fInfo.password) fItem.password = true;
+                fItem.bounds = adjBounds;
+                items.push(fItem);
+                itemDepths.push({ depth: 1, frameLabel: fLabel });
+                const key = fItem.role + '|' + fItem.name + '|' + adjBounds.x + ',' + adjBounds.y;
+                if (!snapMap.has(key)) snapMap.set(key, fItem);
+              }
+            } catch { /* Cross-origin or detached child frame skipped safely */ }
+          }
+        }
+        result.items = items; result.controls_complete = complete && iframesComplete;
+        if (args.format === 'tree') {
+          const lines = [];
+          let currentFrame = null;
+          for (let i = 0; i < items.length; i++) {
+            const it = items[i], meta = itemDepths[i] ?? { depth: 0, frameLabel: null };
+            if (meta.frameLabel && meta.frameLabel !== currentFrame) {
+              currentFrame = meta.frameLabel;
+              lines.push(`[iframe "${currentFrame.replace(/[\r\n]+/g, ' ')}"]`);
+            }
+            const pad = '  '.repeat(Math.min(8, meta.depth + (meta.frameLabel ? 1 : 0)));
+            let line = `${pad}[${it.ref}] ${it.role}`;
+            if (it.name) line += ` "${it.name.replace(/[\r\n]+/g, ' ').slice(0, 140)}"`;
+            if (it.value !== undefined && it.value !== '') line += ` val="${String(it.value).replace(/[\r\n]+/g, ' ').slice(0, 80)}"`;
+            const flags = [];
+            if (it.disabled) flags.push('disabled');
+            if (['checkbox','radio','menuitemcheckbox','menuitemradio','switch'].includes(it.role)) {
+              if (it.checked === true) flags.push('checked');
+              else if (it.checked === false) flags.push('unchecked');
+            }
+            if (it.occluded) flags.push('occluded');
+            if (it.password) flags.push('password');
+            if (flags.length > 0) line += ` [${flags.join(', ')}]`;
+            lines.push(line);
+          }
+          result.tree = lines.join('\n');
+        }
         entry.lastSnapshot = { url: entry.page.url(), items: snapMap };
       }
       entry.freshRead = true; return result;
@@ -1359,6 +1485,99 @@ export class BrowserController {
       if (owned) await edHandle.dispose().catch(() => {});
     }
   }
+  async #pasteInto(target, text, html, opts) {
+    const { edHandle, owned } = await this.#resolveEditableHandle(target.handle);
+    const activeHandle = edHandle ?? target.handle;
+    try {
+      if (!opts?.force) {
+        await activeHandle.waitForElementState('visible', opts);
+      }
+      await activeHandle.evaluate((el, { text, html }) => {
+        el.focus?.();
+        const dt = new DataTransfer();
+        dt.setData('text/plain', text);
+        if (html) dt.setData('text/html', html);
+        const pasteEv = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
+        const notCancelled = el.dispatchEvent(pasteEv);
+        if (!notCancelled) return;
+        const tag = el.tagName.toLowerCase();
+        if (tag === 'input' || tag === 'textarea') {
+          const start = typeof el.selectionStart === 'number' ? el.selectionStart : el.value.length;
+          const end = typeof el.selectionEnd === 'number' ? el.selectionEnd : el.value.length;
+          if (typeof el.setRangeText === 'function') {
+            el.setRangeText(text, start, end, 'end');
+          } else {
+            const proto = tag === 'textarea' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+            const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+            const nextVal = el.value.slice(0, start) + text + el.value.slice(end);
+            if (setter) setter.call(el, nextVal); else el.value = nextVal;
+          }
+          el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: text }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        } else if (el.isContentEditable) {
+          const doc = el.ownerDocument ?? document;
+          const sel = doc.getSelection?.();
+          if (sel && (!sel.anchorNode || !el.contains(sel.anchorNode))) {
+            const range = doc.createRange();
+            range.selectNodeContents(el);
+            range.collapse(false);
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+          if (html) doc.execCommand?.('insertHTML', false, html);
+          else doc.execCommand?.('insertText', false, text);
+        }
+      }, { text: String(text), html: html ?? null });
+    } finally {
+      if (owned) await edHandle.dispose().catch(() => {});
+    }
+  }
+  async #selectTextIn(target, text, prefix, suffix, opts) {
+    if (!opts?.force) await target.handle.waitForElementState('visible', opts).catch(() => {});
+    const found = await target.handle.evaluate((el, { text, prefix, suffix }) => {
+      const full = (prefix || '') + text + (suffix || '');
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'input' || tag === 'textarea') {
+        const val = String(el.value ?? '');
+        let idx = val.indexOf(full);
+        if (idx < 0) idx = val.toLowerCase().indexOf(full.toLowerCase());
+        if (idx < 0) return false;
+        const start = idx + (prefix ? prefix.length : 0);
+        const end = start + text.length;
+        el.focus?.();
+        if (typeof el.setSelectionRange === 'function') el.setSelectionRange(start, end);
+        return true;
+      }
+      const doc = el.ownerDocument ?? document;
+      const tw = doc.createTreeWalker(el, 4 /* NodeFilter.SHOW_TEXT */);
+      const segs = [];
+      let combined = '', node;
+      while ((node = tw.nextNode())) {
+        const chunk = node.nodeValue ?? '';
+        if (!chunk.length) continue;
+        segs.push({ node, start: combined.length, end: combined.length + chunk.length });
+        combined += chunk;
+      }
+      let idx = combined.indexOf(full);
+      if (idx < 0) idx = combined.toLowerCase().indexOf(full.toLowerCase());
+      if (idx < 0) return false;
+      const startOff = idx + (prefix ? prefix.length : 0);
+      const endOff = startOff + text.length;
+      const startSeg = segs.find(s => startOff >= s.start && startOff <= s.end);
+      const endSeg = segs.find(s => endOff >= s.start && endOff <= s.end && endOff > s.start) ?? segs.find(s => endOff >= s.start && endOff <= s.end);
+      if (!startSeg || !endSeg) return false;
+      el.focus?.();
+      const range = doc.createRange();
+      range.setStart(startSeg.node, startOff - startSeg.start);
+      range.setEnd(endSeg.node, endOff - endSeg.start);
+      const sel = doc.getSelection?.();
+      if (!sel) return false;
+      sel.removeAllRanges();
+      sel.addRange(range);
+      return true;
+    }, { text: String(text), prefix: prefix ?? '', suffix: suffix ?? '' });
+    if (!found) fail('TARGET_NOT_FOUND', `Text span '${bounded(text, 80)}' was not found inside the target element.`, { delivery: 'not_sent', replayed_actions: 0 });
+  }
   static #resolveWheelDirection(args) {
     if (args.direction) return args.direction;
     const dx = args.delta_x ?? 0, dy = args.delta_y ?? 0;
@@ -1485,7 +1704,7 @@ export class BrowserController {
       const caption = browserCaption(args.action, targetName, scrollDir);
       const cueKind = ['scroll', 'mouse_wheel'].includes(args.action) && scrollDir
         ? `scroll_${scrollDir}`
-        : ['fill', 'clear', 'type', 'press'].includes(args.action)
+        : ['fill', 'clear', 'type', 'paste', 'select_text', 'press'].includes(args.action)
           ? 'type'
           : ['click', 'right_click', 'double_click', 'check', 'uncheck', 'select_option'].includes(args.action)
             ? 'click'
@@ -1583,6 +1802,8 @@ export class BrowserController {
             case 'fill': await this.#fillOrClear(entry, target, args.text, opts); break;
             case 'clear': await this.#fillOrClear(entry, target, '', opts); break;
             case 'type': await this.#typeInto(entry, target, args.text, opts); break;
+            case 'paste': await this.#pasteInto(target, args.text, args.html, opts); break;
+            case 'select_text': await this.#selectTextIn(target, args.text, args.prefix, args.suffix, opts); break;
             case 'press': await target.handle.press(args.key.split('+').map(normalizeKeyPart).join('+'), opts); break;
             case 'check': await target.handle.setChecked(true, opts); break;
             case 'uncheck': await target.handle.setChecked(false, opts); break;
@@ -1802,7 +2023,7 @@ export class BrowserController {
     const dialog = entry.dialog;
     if (args.operation === 'inspect') return { tab_id: entry.id, dialog: { type: dialog.type(), message: bounded(dialog.message(), 2000), default_value: bounded(dialog.defaultValue(), 1000) } };
     if (args.prompt_text !== undefined && dialog.type() !== 'prompt') fail('INVALID_ARGUMENT', 'prompt_text requires a prompt dialog.');
-    await dispatched('AGY đang xử lý hộp thoại  ·  ESC để dừng');
+    await dispatched(DEFAULT_BANNER_CAPTION);
     entry.dialog = null;
     let dialogWake; const dialogOpened = new Promise(resolve => { dialogWake = resolve; }); entry.dialogWake = dialogWake;
     try {
@@ -1824,9 +2045,13 @@ export class BrowserController {
   }
   async #dispose(endScope, { shutdown = false } = {}) {
     await this.endWorkflowActivity();
+    this.userCandidates.clear();
     if (this.closing) { await this.closing; if (endScope) { this.tabs.clear(); this.pages = new WeakMap(); this.scoped = false; this.sessionId = null; this.interrupted = null; this.persistentProfile = null; this.starterPage = null; this.handoff = null; this.presentedTabId = null; } return; }
     const browser = this.browser, context = this.context, isPersistent = !!this.persistentProfile, isAttached = this.attached;
-    const pages = [...this.tabs.values()].map(tab => tab.page).filter(page => !page.isClosed());
+    const preserveDeliverable = isAttached && endScope && !shutdown;
+    const pages = [...this.tabs.values()]
+      .filter(tab => !tab.page.isClosed() && !tab.claimedUserTab && !(preserveDeliverable && tab.keepOpen))
+      .map(tab => tab.page);
     this.sessionCleanupListeners?.(); this.sessionCleanupListeners = null;
     this.browser = null; this.context = null; this.starterPage = null; this.contextClosed = true; this.presentedTabId = null;
     for (const entry of this.tabs.values()) {

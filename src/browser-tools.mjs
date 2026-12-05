@@ -7,14 +7,17 @@ const target = { ref: id, locator };
 const timeout_ms = int(100, 10000);
 const definitions = [
   ['browser_session', 'Connect to the running Chrome by default, using its current login (auto-launching Chrome and detecting multi-account Profile Picker if Chrome is closed). Chrome must enable and approve remote debugging. New work tabs only; existing personal tabs are not exposed. End/stop closes only agent-created tabs while keeping the approved CDP connection pooled. Pass chrome_profile (dir or email) after user selects an account when CHROME_PROFILE_SELECTION_REQUIRED is returned. connection:isolated explicitly opts into a separate Chrome/Edge profile. handoff supports manual login/2FA.', obj({ operation: { type: 'string', enum: ['start','info','end','handoff','resume_handoff','list_profiles','clear_profile','list_chrome_profiles'] }, connection: {type:'string',enum:['existing','isolated'],default:'existing'}, browser: { type: 'string', enum: ['chrome','edge'] }, headless: { type: 'boolean' }, profile: { type: 'string', minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$' }, chrome_profile: str(200), reason: str(300) }, ['operation'])],
-  ['browser_tabs', 'Create/list/info/navigate/back/forward/reload/activate/close owned tabs. Every existing-tab operation needs its returned tab_id; no active-tab fallback. Popups are quarantined until adopt. Reconcile uncertain delivery only after a fresh read and explicit recovery_note.', obj({ operation: { type: 'string', enum: ['new','list','info','navigate','back','forward','reload','activate','close','adopt','reconcile'] }, tab_id: id, url: str(4000), recovery_note: str(1000), timeout_ms }, ['operation'])],
-  ['browser_read', 'Read DOM text/refs or zero-image-token Local Windows OCR (operation=ocr for canvas/PDF/image tabs) from one managed tab. Password values excluded. Set include_text:false in snapshot for compact control-only reads.', obj({ tab_id: id, operation: { type: 'string', enum: ['snapshot','text','ocr'] }, ...target, limit: int(1,100), max_marks: int(1,200), max_chars: int(100,50000), include_text: { type: 'boolean' }, language: str(40), timeout_ms }, ['tab_id','operation'])],
-  ['browser_act', 'One DOM/page/canvas action inside the specified tab, optionally auto-observing DOM changes via observe_after. Choose a guarded ref, unique locator, capture point, Set-of-Marks mark, or click_ocr text.', obj({
+  ['browser_tabs', 'Create/list/info/navigate/back/forward/reload/activate/close owned tabs, mark_deliverable to keep result tabs open on end, or fail-closed list_user_tabs + claim_tab (verifies exact candidate_id + expected_url + expected_title and detaches without closing on end). Every existing-tab operation needs its returned tab_id; no active-tab fallback. Popups are quarantined until adopt.', obj({ operation: { type: 'string', enum: ['new','list','list_user_tabs','claim_tab','mark_deliverable','info','navigate','back','forward','reload','activate','close','adopt','reconcile'] }, tab_id: id, candidate_id: id, url: str(4000), expected_url: str(4000), expected_title: { type: 'string', maxLength: 500 }, keep_open: { type: 'boolean' }, recovery_note: str(1000), timeout_ms }, ['operation'])],
+  ['browser_read', 'Read DOM text/refs (format="items" or compact indented format="tree", optional include_iframes=true) or zero-image-token Local Windows OCR (operation=ocr for canvas/PDF/image tabs) from one managed tab. Password values excluded. Set include_text:false in snapshot for compact control-only reads.', obj({ tab_id: id, operation: { type: 'string', enum: ['snapshot','text','ocr'] }, ...target, format: { type: 'string', enum: ['items','tree'] }, include_iframes: { type: 'boolean' }, limit: int(1,100), max_marks: int(1,200), max_chars: int(100,50000), include_text: { type: 'boolean' }, language: str(40), timeout_ms }, ['tab_id','operation'])],
+  ['browser_act', 'One DOM/page/canvas action inside the specified tab (including zero-OS-clipboard virtual paste with text/html and select_text with prefix/suffix), optionally auto-observing DOM changes via observe_after. Choose a guarded ref, unique locator, capture point, Set-of-Marks mark, or click_ocr text.', obj({
     tab_id: id,
-    action: { type: 'string', enum: ['click','right_click','double_click','hover','fill','clear','type','press','check','uncheck','select_option','scroll','mouse_wheel','drag','click_point','mouse_move','drag_point','click_mark','click_ocr'] },
+    action: { type: 'string', enum: ['click','right_click','double_click','hover','fill','clear','type','paste','select_text','press','check','uncheck','select_option','scroll','mouse_wheel','drag','click_point','mouse_move','drag_point','click_mark','click_ocr'] },
     ...target,
     to_ref: id,
     text: { type: 'string', maxLength: 10000 },
+    html: { type: 'string', maxLength: 20000 },
+    prefix: str(500),
+    suffix: str(500),
     key: str(60),
     option: str(1000),
     direction: { type: 'string', enum: ['up','down','left','right'] },
@@ -55,8 +58,11 @@ export function validateBrowserCall(name, args) {
     if (args.reason !== undefined && args.operation !== 'handoff') throw new Error('reason applies only to handoff.');
   }
   if (name === 'browser_tabs') {
-    if (!['new','list'].includes(args.operation)) require('tab_id');
-    if (['new','list'].includes(args.operation) && args.tab_id !== undefined) throw new Error('new/list do not take tab_id.');
+    if (!['new','list','list_user_tabs','claim_tab'].includes(args.operation)) require('tab_id');
+    if (['new','list','list_user_tabs','claim_tab'].includes(args.operation) && args.tab_id !== undefined) throw new Error('new/list/list_user_tabs/claim_tab do not take tab_id.');
+    if (args.operation === 'claim_tab') require('candidate_id', 'expected_url', 'expected_title');
+    else if (args.candidate_id !== undefined || args.expected_url !== undefined || args.expected_title !== undefined) throw new Error('candidate_id, expected_url and expected_title require claim_tab.');
+    if (args.keep_open !== undefined && !['new','mark_deliverable'].includes(args.operation)) throw new Error('keep_open applies only to new or mark_deliverable.');
     if (args.operation === 'navigate') require('url');
     if (args.url !== undefined && !['new','navigate'].includes(args.operation)) throw new Error('url requires new/navigate.');
     if (args.operation === 'reconcile') {require('recovery_note'); if(!args.recovery_note.trim()) throw new Error('A recovery note is required.');}
@@ -71,6 +77,8 @@ export function validateBrowserCall(name, args) {
     if (args.language !== undefined && args.operation !== 'ocr') throw new Error('language on browser_read applies only to operation=ocr.');
     if (args.max_marks !== undefined && args.operation !== 'ocr') throw new Error('max_marks on browser_read applies only to operation=ocr.');
     if (args.include_text !== undefined && args.operation !== 'snapshot') throw new Error('include_text applies only to operation=snapshot.');
+    if (args.format !== undefined && args.operation !== 'snapshot') throw new Error('format on browser_read applies only to operation=snapshot.');
+    if (args.include_iframes !== undefined && args.operation !== 'snapshot') throw new Error('include_iframes on browser_read applies only to operation=snapshot.');
     if (args.operation === 'ocr' && (args.ref !== undefined || args.locator !== undefined)) throw new Error('browser_read ocr reads the tab viewport; omit ref/locator.');
   }
   if (name === 'browser_capture') {
@@ -102,7 +110,10 @@ export function validateBrowserCall(name, args) {
     if (args.action === 'drag_point') require('to_x', 'to_y');
     else if (args.to_x !== undefined || args.to_y !== undefined) throw new Error('to_x/to_y require drag_point.');
     if (!point && !isMark && !isOcr && !['scroll','mouse_wheel'].includes(args.action) && !args.ref && !args.locator) throw new Error('A guarded ref or locator is required.');
-    if (['fill','type','click_ocr'].includes(args.action)) require('text'); else if (args.text !== undefined) throw new Error('text requires fill, type or click_ocr.');
+    if (['fill','type','paste','select_text','click_ocr'].includes(args.action)) require('text'); else if (args.text !== undefined) throw new Error('text requires fill, type, paste, select_text or click_ocr.');
+    if (args.action === 'select_text' && !args.text.length) throw new Error('select_text requires non-empty text.');
+    if (args.html !== undefined && args.action !== 'paste') throw new Error('html on browser_act applies only to paste.');
+    if ((args.prefix !== undefined || args.suffix !== undefined) && args.action !== 'select_text') throw new Error('prefix and suffix on browser_act apply only to select_text.');
     if (args.action === 'press') require('key'); else if (args.key !== undefined) throw new Error('key requires press.');
     if (args.action === 'select_option') require('option'); else if (args.option !== undefined) throw new Error('option requires select_option.');
     if (args.action === 'drag') require('ref','to_ref'); else if (args.to_ref !== undefined) throw new Error('to_ref requires drag.');

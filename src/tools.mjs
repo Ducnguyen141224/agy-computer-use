@@ -28,8 +28,8 @@ export const tools = [
   },
   {
     name: 'desktop_observe',
-    description: 'Read compact UIA controls/context from one window or root_ref. complete=false means a bounded/partial view: drill or increase depth, never assume absence. since optionally requests a memory-only diff.',
-    inputSchema: object({ ...observation, since: string(120) }),
+    description: 'Read compact UIA controls/context from one window or root_ref (format="items" or compact indented format="tree" with active owned popup fusion). complete=false means a bounded/partial view: drill or increase depth, never assume absence. since optionally requests a memory-only diff.',
+    inputSchema: object({ ...observation, since: string(120), format: { type: 'string', enum: ['items', 'tree'], default: 'items' } }),
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
   },
   {
@@ -46,10 +46,11 @@ export const tools = [
   },
   {
     name: 'desktop_act',
-    description: 'Perform ONE UI action, optionally wait for a postcondition and auto-observe UI changes. Ref required except focus_window/click_point/click_mark/click_ocr (window_id) and type_text/press_key (ref or foreground window_id). click_ocr finds visible text via RAM Windows.Media.Ocr and clicks with zero image tokens.',
+    description: 'Perform ONE UI action, optionally wait for a postcondition and auto-observe UI changes. Ref required except focus_window/click_point/click_mark/click_ocr (window_id) and type_text/press_key/paste (ref or foreground window_id). paste preserves/restores the user clipboard; background=true runs semantic UIA patterns without stealing focus; click_ocr clicks visible text via RAM Windows.Media.Ocr.',
     inputSchema: object({
-      action: { type: 'string', enum: ['click', 'right_click', 'double_click', 'triple_click', 'hover', 'drag', 'set_value', 'clear', 'check', 'uncheck', 'toggle', 'select', 'expand', 'collapse', 'scroll', 'scroll_into_view', 'focus', 'focus_window', 'type_text', 'press_key', 'click_point', 'mouse_move', 'mouse_wheel', 'drag_point', 'click_mark', 'click_ocr'] },
-      agent: string(80), ref, window_id: windowId, text: string(10000), option: string(1000),
+      action: { type: 'string', enum: ['click', 'right_click', 'double_click', 'triple_click', 'hover', 'drag', 'set_value', 'clear', 'check', 'uncheck', 'toggle', 'select', 'expand', 'collapse', 'scroll', 'scroll_into_view', 'focus', 'focus_window', 'type_text', 'press_key', 'paste', 'select_text', 'click_point', 'mouse_move', 'mouse_wheel', 'drag_point', 'click_mark', 'click_ocr'] },
+      agent: string(80), ref, window_id: windowId, text: string(10000), html: string(20000), prefix: string(500), suffix: string(500), option: string(1000),
+      background: { type: 'boolean' },
       direction: { type: 'string', enum: ['up', 'down', 'left', 'right'] },
       amount: { type: 'string', enum: ['small', 'large'], default: 'small' },
       steps: integer(1, 30),
@@ -202,10 +203,14 @@ export function validateCall(tool, args) {
     if (args.interval_ms !== undefined && (args.action !== 'type_text' || [...(args.text ?? '')].length * args.interval_ms > 8000)) throw new Error('interval_ms applies to type_text and total typing delay must fit 8000 ms.');
     if (args.interval_ms !== undefined && [...(args.text ?? '')].length * args.interval_ms + (args.timeout_ms ?? 1800) > 10000) throw new Error('Typing delay plus verification timeout must fit 10000 ms.');
     if (args.modifiers && (new Set(args.modifiers).size !== args.modifiers.length || !['click', 'right_click', 'double_click', 'triple_click', 'click_point', 'mouse_wheel', 'drag', 'drag_point', 'click_mark', 'click_ocr'].includes(args.action))) throw new Error('Unique modifiers apply to click, wheel or drag gestures.');
+    if (args.background === true) {
+      if (!['click', 'set_value', 'clear', 'check', 'uncheck', 'toggle', 'select', 'expand', 'collapse', 'scroll', 'scroll_into_view'].includes(args.action)) throw new Error('background=true applies only to semantic UIA ref actions.');
+      if ((args.modifiers?.length ?? 0) > 0 || ['right', 'middle'].includes(args.button) || (args.count ?? 1) > 1) throw new Error('Modifiers, non-left mouse buttons and multi-clicks require physical input; omit background=true.');
+    }
     const point = ['click_point', 'mouse_move', 'mouse_wheel', 'drag_point'].includes(args.action);
     const isMark = args.action === 'click_mark';
     const isOcrClick = args.action === 'click_ocr';
-    if (['type_text', 'press_key'].includes(args.action)) {
+    if (['type_text', 'press_key', 'paste'].includes(args.action)) {
       if (args.ref === undefined && args.window_id === undefined) throw new Error(`${args.action} requires ref or window_id.`);
     } else if (point || isMark || isOcrClick || args.action === 'focus_window') requireKeys('window_id'); else requireKeys('ref');
     if (point) requireKeys('capture_id', 'x', 'y');
@@ -229,7 +234,17 @@ export function validateCall(tool, args) {
         if (args.action === 'drag' || args.to_window_id !== undefined || args.to_capture_id !== undefined) requireKeys('to_window_id', 'to_capture_id');
       }
     }
-    if (['set_value', 'type_text'].includes(args.action)) requireKeys('text');
+    if (['set_value', 'type_text', 'paste', 'select_text'].includes(args.action)) requireKeys('text');
+    if (args.action === 'paste') {
+      if ((args.text ?? '').includes('\0') || (args.html ?? '').includes('\0')) throw new Error('paste text/html cannot contain embedded NUL.');
+    } else if (args.html !== undefined) {
+      throw new Error('html on desktop_act applies only to paste.');
+    }
+    if (args.action === 'select_text') {
+      if (!args.text.length) throw new Error('select_text requires non-empty text.');
+    } else if (args.prefix !== undefined || args.suffix !== undefined) {
+      throw new Error('prefix and suffix on desktop_act apply only to select_text.');
+    }
     if (args.action === 'scroll') requireKeys('direction');
     if (args.action === 'press_key') {
       requireKeys('key');

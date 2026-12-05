@@ -202,6 +202,19 @@ const bootstrap = vm.evalCode(`
       }
       return api.act(assign({ action: 'press_key', ref: toDesktopRef(targetOrWindow), key: String(key) }, opts));
     };
+    api.paste = (targetOrWindow, text, opts = {}) => {
+      if (typeof targetOrWindow === 'string' && reTest(WINDOW_ID_RE, targetOrWindow)) {
+        return api.act(assign({ action: 'paste', window_id: targetOrWindow, text: String(text) }, opts));
+      }
+      return api.act(assign({ action: 'paste', ref: toDesktopRef(targetOrWindow), text: String(text) }, opts));
+    };
+    api.selectText = (target, text, opts = {}) => api.act(assign({ action: 'select_text', ref: toDesktopRef(target), text: String(text) }, opts));
+    api.tree = (windowOrOpts, opts = {}) => {
+      const base = typeof windowOrOpts === 'string'
+        ? (reTest(DESKTOP_REF_RE, windowOrOpts) ? { root_ref: windowOrOpts } : { window_id: windowOrOpts })
+        : assign({}, windowOrOpts);
+      return api.observe(assign({ format: 'tree' }, base, opts));
+    };
     api.waitFor = spec => {
       if (spec && spec.query !== undefined) return api.query(assign({ operation: 'window_wait' }, spec));
       if (spec && spec.text !== undefined && spec.ref === undefined) return api.query(assign({ operation: spec.source === 'ocr' ? 'ocr_wait' : 'text_wait' }, spec));
@@ -233,6 +246,74 @@ const bootstrap = vm.evalCode(`
         filled.push({ name: field.name, ref: field.ref });
       }
       return { count: filled.length, fields: filled };
+    };
+    api.bindApp = (queryOrWindowId, opts = {}) => {
+      let winId = null, meta = null;
+      if (typeof queryOrWindowId === 'string' && reTest(WINDOW_ID_RE, queryOrWindowId)) {
+        winId = queryOrWindowId;
+      } else if (queryOrWindowId && typeof queryOrWindowId === 'object' && typeof queryOrWindowId.id === 'string') {
+        winId = queryOrWindowId.id;
+        meta = queryOrWindowId;
+      } else {
+        const q = String(queryOrWindowId ?? '');
+        if (opts.wait_ms && opts.wait_ms > 0) {
+          const waited = api.query({ operation: 'window_wait', query: q, timeout_ms: opts.wait_ms });
+          if (waited?.window?.id) { winId = waited.window.id; meta = waited.window; }
+        }
+        if (!winId) {
+          const list = api.windows({ query: q, limit: 20 });
+          const wins = list?.windows ?? [];
+          if (wins.length === 0) throw new Error('bindApp() found no visible window matching "' + q + '".');
+          const fg = arrFilter(wins, w => w.foreground === true);
+          meta = fg.length === 1 ? fg[0] : wins[0];
+          winId = meta.id;
+        }
+      }
+      if (!globalThis.state.__apps) globalThis.state.__apps = Object.create(null);
+      const slot = globalThis.state.__apps[winId] ?? (globalThis.state.__apps[winId] = { id: winId, lastSnapshot: null });
+      const resolveAppTarget = (target, defaultRole) => {
+        if (typeof target === 'string' && reTest(DESKTOP_REF_RE, target)) return target;
+        if (target && typeof target === 'object' && typeof target.ref === 'string') return target.ref;
+        const filter = typeof target === 'string'
+          ? (defaultRole ? { role: defaultRole, name: target } : { name: target })
+          : assign({}, target);
+        return api.best(api.observe({ window_id: winId, depth: filter.depth ?? 6, limit: 60 }), filter).ref;
+      };
+      const handle = Object.create(null);
+      handle.id = winId;
+      handle.window_id = winId;
+      handle.info = meta;
+      handle.observe = (o = {}) => {
+        const clean = assign({}, o);
+        const useDiff = clean.diff === true;
+        delete clean.diff;
+        const res = api.observe(assign({ window_id: winId }, useDiff && slot.lastSnapshot ? { since: slot.lastSnapshot } : {}, clean));
+        if (res?.snapshot) slot.lastSnapshot = res.snapshot;
+        return res;
+      };
+      handle.tree = (o = {}) => handle.observe(assign({ format: 'tree' }, o));
+      handle.find = (filter = {}) => api.find(assign({ window_id: winId }, filter));
+      handle.one = filter => api.one(assign({ window_id: winId }, filter));
+      handle.best = (filter = {}) => api.best(handle.observe({ depth: filter.depth ?? 6, limit: 60 }), filter);
+      handle.ocr = (o = {}) => api.ocr(winId, o);
+      handle.click = (target, o = {}) => api.click(resolveAppTarget(target), o);
+      handle.clickOcr = (text, o = {}) => api.clickOcr(winId, text, o);
+      handle.clickText = handle.clickOcr;
+      handle.fill = (target, text, o = {}) => api.fill(resolveAppTarget(target, 'edit'), text, o);
+      handle.paste = (targetOrNull, text, o = {}) => targetOrNull ? api.paste(resolveAppTarget(targetOrNull, 'edit'), text, o) : api.paste(winId, text, o);
+      handle.selectText = (target, text, o = {}) => api.selectText(resolveAppTarget(target), text, o);
+      handle.type = (targetOrNull, text, o = {}) => targetOrNull ? api.type(resolveAppTarget(targetOrNull, 'edit'), text, o) : api.type(winId, text, o);
+      handle.press = (key, targetOrOpts = null, maybeOpts = {}) => {
+        if (!targetOrOpts || (typeof targetOrOpts === 'object' && !targetOrOpts.ref && !targetOrOpts.role && !targetOrOpts.name)) {
+          return api.press(winId, key, targetOrOpts ?? {});
+        }
+        return api.press(resolveAppTarget(targetOrOpts), key, maybeOpts);
+      };
+      handle.scroll = (target, direction = 'down', o = {}) => api.act(assign({ action: 'scroll', ref: resolveAppTarget(target), direction }, o));
+      handle.waitFor = spec => api.waitFor(assign({ window_id: winId }, spec));
+      handle.snap = (side = 'left', o = {}) => api.snap(winId, side, o);
+      handle.focus = () => api.act({ action: 'focus_window', window_id: winId });
+      return freeze(handle);
     };
     api.emit = value => call('emit', { value });
     globalThis.desktop = freeze(api);
@@ -309,6 +390,8 @@ const bootstrap = vm.evalCode(`
 
     bApi.click = (tab_id, target, opts = {}) => bApi.act(assign({ tab_id, action: 'click' }, toBrowserTarget(target), opts));
     bApi.fill = (tab_id, target, text, opts = {}) => bApi.act(assign({ tab_id, action: 'fill', text: String(text) }, toBrowserTarget(target), opts));
+    bApi.paste = (tab_id, target, text, opts = {}) => bApi.act(assign({ tab_id, action: 'paste', text: String(text) }, toBrowserTarget(target), opts));
+    bApi.selectText = (tab_id, target, text, opts = {}) => bApi.act(assign({ tab_id, action: 'select_text', text: String(text) }, toBrowserTarget(target), opts));
     bApi.clear = (tab_id, target, opts = {}) => bApi.act(assign({ tab_id, action: 'clear' }, toBrowserTarget(target), opts));
     bApi.type = (tab_id, target, text, opts = {}) => bApi.act(assign({ tab_id, action: 'type', text: String(text) }, toBrowserTarget(target), opts));
     bApi.press = (tab_id, targetOrKey, maybeKey, opts = {}) => {
@@ -316,6 +399,7 @@ const bootstrap = vm.evalCode(`
       return bApi.act(assign({ tab_id, action: 'press', key: String(maybeKey) }, toBrowserTarget(targetOrKey), opts));
     };
     bApi.select = (tab_id, target, option, opts = {}) => bApi.act(assign({ tab_id, action: 'select_option', option: String(option) }, toBrowserTarget(target), opts));
+    bApi.tree = (tab_id, opts = {}) => bApi.read(assign({ tab_id: String(tab_id), operation: 'snapshot', format: 'tree', include_text: false }, opts));
     bApi.ocr = (tab_id, opts = {}) => bApi.read(assign({ tab_id: String(tab_id), operation: 'ocr' }, opts));
     bApi.clickOcr = (tab_id, text, opts = {}) => bApi.act(assign({ tab_id: String(tab_id), action: 'click_ocr', text: String(text) }, opts));
     bApi.clickText = bApi.clickOcr;
@@ -331,6 +415,42 @@ const bootstrap = vm.evalCode(`
         filled.push({ name: matches[0].name, ref: matches[0].ref });
       }
       return { count: filled.length, fields: filled };
+    };
+    bApi.bindTab = (tabIdOrObj, meta = null) => {
+      const id = typeof tabIdOrObj === 'string' ? tabIdOrObj : tabIdOrObj?.tab_id ?? tabIdOrObj?.id;
+      if (!id) throw new Error('bindTab() requires a tab_id string or tab info object.');
+      if (!globalThis.state.__tabs) globalThis.state.__tabs = Object.create(null);
+      globalThis.state.__tabs[id] = { id };
+      const tab = Object.create(null);
+      tab.id = id;
+      tab.tab_id = id;
+      tab.info = meta ?? (typeof tabIdOrObj === 'object' ? tabIdOrObj : null);
+      tab.snapshot = (o = {}) => bApi.read(assign({ tab_id: id, operation: 'snapshot', include_text: false }, o));
+      tab.tree = (o = {}) => bApi.tree(id, o);
+      tab.text = (o = {}) => bApi.read(assign({ tab_id: id, operation: 'text' }, o));
+      tab.ocr = (o = {}) => bApi.ocr(id, o);
+      tab.all = (filter = {}, snap = null) => bApi.all(snap ?? id, filter);
+      tab.one = (filter, snap = null) => bApi.one(snap ?? id, filter);
+      tab.click = (target, o = {}) => bApi.click(id, target, o);
+      tab.clickOcr = (text, o = {}) => bApi.clickOcr(id, text, o);
+      tab.clickText = tab.clickOcr;
+      tab.fill = (target, text, o = {}) => bApi.fill(id, target, text, o);
+      tab.paste = (target, text, o = {}) => bApi.paste(id, target, text, o);
+      tab.selectText = (target, text, o = {}) => bApi.selectText(id, target, text, o);
+      tab.clear = (target, o = {}) => bApi.clear(id, target, o);
+      tab.type = (target, text, o = {}) => bApi.type(id, target, text, o);
+      tab.press = (targetOrKey, maybeKey, o = {}) => bApi.press(id, targetOrKey, maybeKey, o);
+      tab.select = (target, option, o = {}) => bApi.select(id, target, option, o);
+      tab.scroll = (direction = 'down', pixels = 600, target = null) => bApi.act(assign({ tab_id: id, action: 'scroll', direction, pixels }, target ? toBrowserTarget(target) : {}));
+      tab.wait = spec => bApi.wait(assign({ tab_id: id }, spec));
+      tab.goto = (url, o = {}) => bApi.tabs(assign({ operation: 'navigate', tab_id: id, url: String(url) }, o));
+      tab.markDeliverable = (keepOpen = true) => bApi.tabs({ operation: 'mark_deliverable', tab_id: id, keep_open: Boolean(keepOpen) });
+      tab.close = () => bApi.tabs({ operation: 'close', tab_id: id });
+      return freeze(tab);
+    };
+    bApi.openTab = (url = 'about:blank', opts = {}) => {
+      const created = bApi.tabs(assign({ operation: 'new', url: String(url) }, opts));
+      return bApi.bindTab(created.tab_id, created);
     };
     bApi.emit = api.emit;
     globalThis.browser = freeze(bApi);

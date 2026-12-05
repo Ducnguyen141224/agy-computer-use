@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Text;
 using UIA = Interop.UIAutomationClient;
 using Point = System.Windows.Point;
 using Condition = System.Windows.Automation.Condition;
@@ -136,6 +137,7 @@ internal sealed class AutomationElement
         internal long NativeWindowHandle => Call(() => element.CurrentNativeWindowHandle.ToInt64());
         internal ControlType ControlType => Call(() => ControlTypes.GetValueOrDefault(element.CurrentControlType, ControlType.Custom));
         internal bool IsEnabled => Call(() => element.CurrentIsEnabled != 0);
+        internal bool IsKeyboardFocusable => Call(() => element.CurrentIsKeyboardFocusable != 0);
         internal bool IsOffscreen => Call(() => element.CurrentIsOffscreen != 0);
         internal bool IsPassword => Call(() => element.CurrentIsPassword != 0);
         internal Rect BoundingRectangle => Call(() => { var bounds = element.CurrentBoundingRectangle; return new Rect(bounds.left, bounds.top, Math.Max(0, bounds.right - bounds.left), Math.Max(0, bounds.bottom - bounds.top)); });
@@ -233,7 +235,15 @@ internal sealed class TextPattern(UIA.IUIAutomationTextPattern pattern)
     internal TextRange DocumentRange => new(pattern.DocumentRange);
     internal TextRange[] GetSelection() => AutomationElement.Call(() => { var ranges = pattern.GetSelection(); return Enumerable.Range(0, ranges.Length).Select(index => new TextRange(ranges.GetElement(index))).ToArray(); });
 }
-internal sealed class TextRange(UIA.IUIAutomationTextRange range) { internal string GetText(int limit) => AutomationElement.Call(() => range.GetText(limit)); }
+internal sealed class TextRange(UIA.IUIAutomationTextRange range)
+{
+    internal string GetText(int limit) => AutomationElement.Call(() => range.GetText(limit));
+    internal TextRange? FindText(string text, bool backward, bool ignoreCase) =>
+        AutomationElement.Call(() => range.FindText(text, backward ? 1 : 0, ignoreCase ? 1 : 0) is UIA.IUIAutomationTextRange found ? new TextRange(found) : null);
+    internal int MoveEndpointByUnit(TextPatternRangeEndpoint endpoint, TextUnit unit, int count) =>
+        AutomationElement.Call(() => range.MoveEndpointByUnit((UIA.TextPatternRangeEndpoint)endpoint, (UIA.TextUnit)unit, count));
+    internal void Select() => AutomationElement.Call(range.Select);
+}
 internal sealed class WindowPattern(UIA.IUIAutomationWindowPattern pattern)
 {
     internal static AutomationPattern Pattern => System.Windows.Automation.WindowPattern.Pattern;

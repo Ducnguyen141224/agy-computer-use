@@ -9,6 +9,7 @@ internal static class PresentationTheme
 {
     internal const string EdgeHex = "#31A8FF";
     internal const string IceHex = "#F7FCFF";
+    internal const string DefaultBannerCaption = "Antigravity is using your computer  ·  ESC to cancel";
     internal static readonly Color Edge = Color.FromArgb(49, 168, 255);
     internal static readonly Color Aura = Color.FromArgb(22, 139, 255);
     internal static readonly Color Ink = Color.FromArgb(17, 17, 17);
@@ -128,8 +129,20 @@ internal static class PresentationTheme
     internal static Rectangle DrawLabel(Graphics g, Rectangle primary, string? customText = null, float? scaleOverride = null)
     {
         var scale = scaleOverride ?? MonitorScale(primary);
-        var caption = string.IsNullOrWhiteSpace(customText) ? "AGY đang điều khiển  ·  ESC để dừng" : customText;
-        var width = (int)Math.Round(Math.Clamp(284 + Math.Max(0, caption.Length - 36) * 7, 284, 520) * scale);
+        var caption = string.IsNullOrWhiteSpace(customText) ? DefaultBannerCaption : customText;
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        using var font = new Font("Segoe UI", 12.5f * scale, FontStyle.Regular, GraphicsUnit.Pixel);
+        using var text = new SolidBrush(Color.White);
+        using var format = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+        var measured = g.MeasureString(caption, font, 4096, format);
+        var horizontalPad = 36f * scale;
+        var width = (int)Math.Ceiling(Math.Clamp(measured.Width + horizontalPad, 300f * scale, Math.Max(300f * scale, primary.Width - 48f * scale)));
         var height = (int)Math.Round(34 * scale);
         var topOffset = (int)Math.Round(18 * scale);
         var label = new Rectangle(primary.Left + (primary.Width - width) / 2, primary.Top + topOffset, width, height);
@@ -147,29 +160,12 @@ internal static class PresentationTheme
         using var path = new GraphicsPath(); path.AddRoundedRectangle(label, new Size(pillCorner, pillCorner));
         using var fill = new LinearGradientBrush(label, PillTop, PillBottom, LinearGradientMode.Vertical); g.FillPath(fill, path);
         using var rim = new Pen(PillRim, 1.2f * scale); g.DrawPath(rim, path);
-        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        using var font = new Font("Segoe UI", 12.5f * scale, FontStyle.Regular, GraphicsUnit.Pixel);
-        using var text = new SolidBrush(Color.White);
-        using var format = new StringFormat
-        {
-            Alignment = StringAlignment.Center,
-            LineAlignment = StringAlignment.Center,
-            Trimming = StringTrimming.EllipsisCharacter,
-            FormatFlags = StringFormatFlags.NoWrap
-        };
         var textRect = Rectangle.Inflate(label, -(int)Math.Round(12 * scale), 0);
         g.DrawString(caption, font, text, textRect, format);
         return label;
     }
 
-    internal static string ActionCaption(string verb, string? target = null)
-    {
-        var clean = string.IsNullOrWhiteSpace(target) ? "" : target.Replace('\r', ' ').Replace('\n', ' ').Trim();
-        if (clean.Length > 22) clean = clean[..21].TrimEnd() + "…";
-        return string.IsNullOrEmpty(clean)
-            ? $"AGY {verb}  ·  ESC để dừng"
-            : $"AGY {verb} {clean}  ·  ESC để dừng";
-    }
+    internal static string ActionCaption(string verb, string? target = null) => DefaultBannerCaption;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct MonitorInfoEx

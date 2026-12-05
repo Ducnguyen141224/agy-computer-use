@@ -42,11 +42,18 @@ internal sealed partial class DesktopService
         if (method == "act")
         {
             var action = args.Text("action") ?? "";
-            if (!new[] { "click", "right_click", "double_click", "triple_click", "hover", "drag", "set_value", "clear", "check", "uncheck", "toggle", "select", "expand", "collapse", "scroll", "scroll_into_view", "focus", "focus_window", "type_text", "press_key", "click_point", "mouse_move", "mouse_wheel", "drag_point", "click_mark", "click_ocr" }.Contains(action)) throw new DesktopError("INVALID_ARGUMENT", "Unsupported action.");
+            if (!new[] { "click", "right_click", "double_click", "triple_click", "hover", "drag", "set_value", "clear", "check", "uncheck", "toggle", "select", "expand", "collapse", "scroll", "scroll_into_view", "focus", "focus_window", "type_text", "press_key", "paste", "select_text", "click_point", "mouse_move", "mouse_wheel", "drag_point", "click_mark", "click_ocr" }.Contains(action)) throw new DesktopError("INVALID_ARGUMENT", "Unsupported action.");
             var point = new[] { "click_point", "mouse_move", "mouse_wheel", "drag_point" }.Contains(action);
             _ = Native.ValidatePointerModifiers(args);
             if (args.TryGetProperty("modifiers", out _) && action is not ("click" or "right_click" or "double_click" or "triple_click" or "click_point" or "mouse_wheel" or "drag" or "drag_point" or "click_mark" or "click_ocr")) throw new DesktopError("INVALID_ARGUMENT", "Modifiers apply to click, wheel or drag gestures.");
-            if (action is "type_text" or "press_key")
+            if (args.Flag("background"))
+            {
+                if (action is not ("click" or "set_value" or "clear" or "check" or "uncheck" or "toggle" or "select" or "expand" or "collapse" or "scroll" or "scroll_into_view"))
+                    throw new DesktopError("INVALID_ARGUMENT", "background=true applies only to semantic UIA ref actions.");
+                if (args.TryGetProperty("modifiers", out var bgMods) && bgMods.GetArrayLength() > 0 || args.Text("button") is "right" or "middle" || args.Number("count", 1, 1, 3) > 1)
+                    throw new DesktopError("INVALID_ARGUMENT", "Modifiers, non-left mouse buttons and multi-clicks require physical input; omit background=true.");
+            }
+            if (action is "type_text" or "press_key" or "paste")
             {
                 if (!args.TryGetProperty("ref", out _) && !args.TryGetProperty("window_id", out _))
                     throw new DesktopError("INVALID_ARGUMENT", $"{action} requires ref or window_id.");
@@ -86,7 +93,26 @@ internal sealed partial class DesktopService
                     if (action == "drag" || args.TryGetProperty("to_window_id", out _) || args.TryGetProperty("to_capture_id", out _)) Require("to_window_id", "to_capture_id");
                 }
             }
-            if (action is "type_text" or "set_value") { Require("text"); _ = args.Text("text", 10000); }
+            if (action is "type_text" or "set_value" or "paste" or "select_text") { Require("text"); _ = args.Text("text", 10000); }
+            if (action == "paste")
+            {
+                if ((args.Text("text", 10000) ?? "").Contains('\0') || (args.Text("html", 20000) ?? "").Contains('\0'))
+                    throw new DesktopError("INVALID_ARGUMENT", "paste text/html cannot contain embedded NUL.");
+            }
+            else if (args.TryGetProperty("html", out _))
+            {
+                throw new DesktopError("INVALID_ARGUMENT", "html on desktop_act applies only to paste.");
+            }
+            if (action == "select_text")
+            {
+                if (string.IsNullOrEmpty(args.Text("text", 10000))) throw new DesktopError("INVALID_ARGUMENT", "select_text requires non-empty text.");
+                _ = args.Text("prefix", 500);
+                _ = args.Text("suffix", 500);
+            }
+            else if (args.TryGetProperty("prefix", out _) || args.TryGetProperty("suffix", out _))
+            {
+                throw new DesktopError("INVALID_ARGUMENT", "prefix and suffix on desktop_act apply only to select_text.");
+            }
             if (args.TryGetProperty("interval_ms", out _) && (action != "type_text" || (long)(args.Text("text", 10000) ?? "").EnumerateRunes().Count() * args.Number("interval_ms", 1, 1, 2000) > 8000)) throw new DesktopError("INVALID_ARGUMENT", "interval_ms applies to type_text with a total typing delay at most 8000 ms.");
             if (args.TryGetProperty("interval_ms", out _) && (long)(args.Text("text", 10000) ?? "").EnumerateRunes().Count() * args.Number("interval_ms", 1, 1, 2000) + args.Number("timeout_ms", 1800, 0, 5000) > 10000) throw new DesktopError("INVALID_ARGUMENT", "Typing delay plus verification timeout must fit 10000 ms.");
             if (action == "press_key") { Require("key"); Native.ValidateChord(args.Text("key", 50) ?? "", args.Flag("force")); }
@@ -112,6 +138,7 @@ internal sealed partial class DesktopService
         {
             if (!args.TryGetProperty("window_id", out _) && !args.TryGetProperty("root_ref", out _)) throw new DesktopError("INVALID_ARGUMENT", "window_id or root_ref is required.");
             _ = args.Number("depth", 3, 1, 50); _ = args.Number("limit", 40, 1, 80); _ = args.Number("budget_ms", 2500, 200, 5000);
+            if (method == "observe" && args.Text("format") is string obsFmt && obsFmt is not ("items" or "tree")) throw new DesktopError("INVALID_ARGUMENT", "Unsupported observe format.");
             if (method == "find" && !new[] { "role", "name", "value", "automation_id", "class_name", "text", "description", "states" }.Any(key => args.TryGetProperty(key, out _))) throw new DesktopError("INVALID_ARGUMENT", "find requires a search filter.");
         }
         if (method == "query")

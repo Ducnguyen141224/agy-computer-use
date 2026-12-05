@@ -110,7 +110,7 @@ export class DesktopController {
           if (sub === 'session' && ['start','end','handoff','resume_handoff','clear_profile'].includes(parameters.operation)) throw new Error('Browser session lifecycle operations must be direct MCP calls, never workflow steps.');
           if (++steps > (args.max_steps ?? 30)) throw Object.assign(new Error('Workflow step budget exceeded.'), { code: 'STEP_LIMIT' });
           if (sub === 'capture' && artifacts.length >= 2) throw new Error('Workflow image budget exceeded.');
-          const browserMutates = sub === 'act' || (sub === 'tabs' && ['new','navigate','back','forward','reload','activate','close'].includes(parameters.operation)) || (sub === 'dialog' && ['accept','dismiss'].includes(parameters.operation));
+          const browserMutates = sub === 'act' || (sub === 'tabs' && ['new','navigate','back','forward','reload','activate','close','claim_tab'].includes(parameters.operation)) || (sub === 'dialog' && ['accept','dismiss'].includes(parameters.operation));
           if (browserMutates) await this.browser.beginWorkflowActivity(controller.signal);
           const reply = await this.browser.request(toolName, parameters, { signal: controller.signal });
           const failed = !reply.ok || reply.data?.verification === 'failed';

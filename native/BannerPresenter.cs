@@ -38,7 +38,7 @@ internal sealed class BannerPresenter : Form
             ? b
             : (Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080));
         var scale = PresentationTheme.MonitorScale(mon);
-        var w = Math.Min(mon.Width, (int)Math.Round(600 * scale));
+        var w = Math.Min(mon.Width, (int)Math.Round(720 * scale));
         var h = Math.Min(mon.Height, (int)Math.Round(96 * scale));
         var x = mon.Left + (mon.Width - w) / 2;
         var y = mon.Top;

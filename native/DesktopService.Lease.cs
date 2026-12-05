@@ -16,7 +16,7 @@ internal sealed partial class DesktopService
             EnsureDesktop();
             ControlPresentation.Check();
             if (workflowLease != null) throw new DesktopError("INPUT_BUSY", "A workflow already owns this helper's input lease.");
-            workflowLease = new InputLease(); workflowLeaseToken = Guid.NewGuid().ToString("N"); workflowLeaseDeadline = DateTime.UtcNow.AddSeconds(35);
+            workflowLease = new InputLease(); workflowLeaseToken = Guid.NewGuid().ToString("N"); workflowLeaseDeadline = DateTime.UtcNow.AddSeconds(95);
             try { ControlPresentation.StartTask(); } catch { ReleaseWorkflowLease(); throw; }
             return new { token = workflowLeaseToken };
         }

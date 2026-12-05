@@ -139,3 +139,45 @@ test('v1.2 local Windows OCR, click_ocr, hybrid capture, ocr_wait, and window ti
   assert.throws(() => validateCall(system, { operation: 'set_topmost', window_id: 'w' }));
   assert.throws(() => validateCall(system, { operation: 'snap_left', window_id: 'w', topmost: true }));
 });
+
+test('v1.3 non-destructive paste, select_text, background UIA, and compact tree contracts validate strictly', () => {
+  const observe = tools.find(tool => tool.name === 'desktop_observe');
+  const act = tools.find(tool => tool.name === 'desktop_act');
+
+  validateCall(observe, { window_id: 'w', format: 'tree', depth: 4 });
+  validateCall(observe, { window_id: 'w', format: 'items' });
+  assert.throws(() => validateCall(observe, { window_id: 'w', format: 'xml' }));
+
+  validateCall(act, { action: 'paste', ref: '@edit1', text: 'Hello World', html: '<b>Hello</b> World' });
+  validateCall(act, { action: 'paste', window_id: 'w', text: 'Canvas paste' });
+  for (const badPaste of [
+    { action: 'paste', text: 'no target' },
+    { action: 'paste', ref: '@edit1' },
+    { action: 'paste', ref: '@edit1', text: 'bad\0null' },
+    { action: 'paste', ref: '@edit1', text: 'ok', html: 'bad\0html' },
+    { action: 'type_text', ref: '@edit1', text: 'hi', html: '<b>nope</b>' }
+  ]) assert.throws(() => validateCall(act, badPaste));
+
+  validateCall(act, { action: 'select_text', ref: '@doc1', text: 'target phrase', prefix: 'before ', suffix: ' after' });
+  for (const badSel of [
+    { action: 'select_text', window_id: 'w', text: 'needs ref' },
+    { action: 'select_text', ref: '@doc1', text: '' },
+    { action: 'click', ref: '@doc1', prefix: 'nope' },
+    { action: 'paste', ref: '@doc1', text: 'ok', suffix: 'nope' }
+  ]) assert.throws(() => validateCall(act, badSel));
+
+  for (const okBg of [
+    { action: 'click', ref: '@btn', background: true },
+    { action: 'set_value', ref: '@inp', text: 'silent', background: true },
+    { action: 'toggle', ref: '@chk', background: true },
+    { action: 'scroll', ref: '@list', direction: 'down', background: true }
+  ]) validateCall(act, okBg);
+
+  for (const badBg of [
+    { action: 'right_click', ref: '@btn', background: true },
+    { action: 'type_text', ref: '@inp', text: 'hi', background: true },
+    { action: 'click', ref: '@btn', button: 'right', background: true },
+    { action: 'click', ref: '@btn', modifiers: ['ctrl'], background: true },
+    { action: 'click', ref: '@btn', count: 2, background: true }
+  ]) assert.throws(() => validateCall(act, badBg));
+});

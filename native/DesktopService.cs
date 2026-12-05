@@ -5,6 +5,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Automation;
+using System.Windows.Automation.Text;
 
 namespace AgyComputerUse;
 
@@ -36,7 +37,7 @@ internal sealed partial class DesktopService : IDisposable
         using var input = IsControlMutation(method, args) || method == "read" && args.Text("operation") == "collect" ? new InputLease() : null;
         var metadata = method == "system" && args.Text("operation") is "status" or "permissions" or "version" or "control_status" or "control_stop" or "control_resume" or "control_end";
         if (!metadata) { EnsureDesktop(); ControlPresentation.TouchArmed(); }
-        var wantsOverlay = method != "batch" && (IsControlMutation(method, args) || method == "read" && args.Text("operation") == "collect");
+        var wantsOverlay = method != "batch" && !(method == "act" && args.Flag("background")) && (IsControlMutation(method, args) || method == "read" && args.Text("operation") == "collect");
         if (wantsOverlay) EnsureWorkflowPresentation();
         using var activity = wantsOverlay ? ControlPresentation.Begin() : null;
         return method switch
@@ -345,8 +346,10 @@ internal sealed partial class DesktopService : IDisposable
         var exact = args.Flag("exact", true);
         var interactiveOnly = args.Flag("interactive_only", !find);
         var includeBounds = args.Flag("include_bounds");
+        var wantTree = !find && args.Text("format") == "tree";
         var scope = $"{(find ? "find" : "observe")}|{rootRef ?? "window"}|{depth}|{limit}|{role}|{name}|{exact}|{interactiveOnly}|{includeBounds}";
         var items = new List<UiItem>();
+        var itemIndents = wantTree ? new Dictionary<string, int>() : null;
         var visited = 0;
         var matchesCount = 0;
         var clientControlsCount = 0;
@@ -360,13 +363,13 @@ internal sealed partial class DesktopService : IDisposable
         var complete = true;
         var stopwatch = Stopwatch.StartNew();
         var budgetMs = args.Number("budget_ms", 2500, 200, 5000);
-        var queue = new Queue<(AutomationElement Element, int Depth, string Context, AncestryChain? Chain)>();
-        queue.Enqueue((root, 0, "", rootChain));
+        var queue = new Queue<(AutomationElement Element, int Depth, int Indent, string Context, AncestryChain? Chain)>();
+        queue.Enqueue((root, 0, 0, "", rootChain));
         var walker = TreeWalker.ControlViewWalker;
         while (queue.Count != 0)
         {
             if (visited >= 700 || stopwatch.ElapsedMilliseconds > budgetMs) { complete = false; break; }
-            var (element, level, context, chain) = queue.Dequeue();
+            var (element, level, indent, context, chain) = queue.Dequeue();
             try
             {
                 visited++;
@@ -388,6 +391,7 @@ internal sealed partial class DesktopService : IDisposable
                 var child = walker.GetFirstChildCached(element);
                 var more = child != null && level >= depth;
                 var include = roleMatches && nameMatches && (!find || ExtraFilters(element, args, exact, ref complete)) && (!interactiveOnly || isInteractive || more || level == 0);
+                var emittedNode = false;
                 if (include)
                 {
                     var matchIndex = matchesCount++;
@@ -417,12 +421,16 @@ internal sealed partial class DesktopService : IDisposable
                         else
                         {
                             if (items.Count == limit) { complete = false; break; }
-                            items.Add(ReadItem(AddRef(window, element, snap, FormatChain(resolvedChain)), element, snap, context, more, window, includeBounds));
+                            var uiItem = ReadItem(AddRef(window, element, snap, FormatChain(resolvedChain)), element, snap, context, more, window, includeBounds);
+                            items.Add(uiItem);
+                            if (itemIndents != null) itemIndents[uiItem.Ref] = indent;
+                            emittedNode = true;
                         }
                     }
                 }
                 if (level >= depth) { if (child != null) complete = false; continue; }
                 var nextContext = string.IsNullOrWhiteSpace(elementName) || level == 0 ? context : Trim(string.IsNullOrEmpty(context) ? elementName : $"{context} / {elementName}", 200);
+                var nextIndent = emittedNode ? Math.Min(indent + 1, 16) : indent;
                 var selfPart = $"{snap.RuntimeId}:{snap.ControlTypeId}:{snap.AutomationId}:{snap.Name}";
                 var childChain = snap.NativeWindowHandle == window.Handle.ToInt64()
                     ? new AncestryChain(selfPart, null)
@@ -430,7 +438,7 @@ internal sealed partial class DesktopService : IDisposable
                 while (child != null)
                 {
                     if (queue.Count + visited >= 700 || stopwatch.ElapsedMilliseconds > budgetMs) { complete = false; break; }
-                    queue.Enqueue((child, level + 1, nextContext, childChain));
+                    queue.Enqueue((child, level + 1, nextIndent, nextContext, childChain));
                     child = walker.GetNextSiblingCached(child);
                 }
             }
@@ -445,6 +453,18 @@ internal sealed partial class DesktopService : IDisposable
                 items.Add(ReadItem(AddRef(window, c.Element, c.Snap, FormatChain(c.Chain)), c.Element, c.Snap, c.Context, c.More, window, includeBounds));
         }
         if (find && pick == "last" && !complete) items.Clear();
+        object? ownedPopup = null;
+        string? popupTreeBlock = null;
+        if (wantTree && rootEntry == null)
+        {
+            var popupHwnd = FindActiveModalOrOwnedPopup(window);
+            if (popupHwnd != IntPtr.Zero && popupHwnd != window.Handle)
+            {
+                ownedPopup = SummarizePopupWindow(popupHwnd, window, includeControls: true);
+                if (ownedPopup != null)
+                    popupTreeBlock = FormatOwnedPopupTree(ownedPopup);
+            }
+        }
         var snapshot = $"s-{epoch}-{++sequence}";
         observations[snapshot] = new(window.Id, scope, complete, items, DateTime.UtcNow);
         var since = args.Text("since");
@@ -467,11 +487,11 @@ internal sealed partial class DesktopService : IDisposable
                 }
             }
             if (duplicateKeys)
-                return new { snapshot, window_id = window.Id, mode = "full", complete, items, visited, diff_reset = "Duplicate or expired control identities detected; replace the previous observation." };
+                return new { snapshot, window_id = window.Id, mode = "full", complete, items, tree = wantTree ? FormatUiTree(items, itemIndents, popupTreeBlock) : null, owned_popup = ownedPopup, visited, diff_reset = "Duplicate or expired control identities detected; replace the previous observation." };
             var oldOrder = previous.Items.Select(Key).Where(newItems.ContainsKey);
             var newOrder = items.Select(Key).Where(oldItems.ContainsKey);
             if (!oldOrder.SequenceEqual(newOrder))
-                return new { snapshot, window_id = window.Id, mode = "full", complete, items, visited, diff_reset = "Control order changed; replace the previous observation." };
+                return new { snapshot, window_id = window.Id, mode = "full", complete, items, tree = wantTree ? FormatUiTree(items, itemIndents, popupTreeBlock) : null, owned_popup = ownedPopup, visited, diff_reset = "Control order changed; replace the previous observation." };
             var changed = items.Where(item => !oldItems.TryGetValue(Key(item), out var old) || item with { Ref = "" } != old with { Ref = "" }).ToList();
             var unchanged = items.Where(item => oldItems.TryGetValue(Key(item), out var old) && item with { Ref = "" } == old with { Ref = "" }).ToList();
             var changedKeys = changed.Select(Key).ToHashSet();
@@ -482,10 +502,11 @@ internal sealed partial class DesktopService : IDisposable
                 var entry = references[old.Ref];
                 references[old.Ref] = entry with { Expires = DateTime.UtcNow + RefLifetime };
                 var index = items.IndexOf(item);
+                if (itemIndents != null && itemIndents.Remove(item.Ref, out var savedIndent)) itemIndents[old.Ref] = savedIndent;
                 items[index] = item with { Ref = old.Ref };
                 references.Remove(item.Ref);
             }
-            return new { snapshot, window_id = window.Id, mode = "diff", base_snapshot = since, complete, items = changed, removed = previous.Items.Where(item => !newItems.ContainsKey(Key(item)) || changedKeys.Contains(Key(item))).Select(item => item.Ref).ToArray(), unchanged = unchanged.Count, visited };
+            return new { snapshot, window_id = window.Id, mode = "diff", base_snapshot = since, complete, items = changed, tree = wantTree ? FormatUiTree(changed, itemIndents, popupTreeBlock) : null, owned_popup = ownedPopup, removed = previous.Items.Where(item => !newItems.ContainsKey(Key(item)) || changedKeys.Contains(Key(item))).Select(item => item.Ref).ToArray(), unchanged = unchanged.Count, visited };
         }
         bool? uiaBlind = null;
         string? uiaBlindHint = null;
@@ -495,7 +516,64 @@ internal sealed partial class DesktopService : IDisposable
             uiaBlind = true;
             uiaBlindHint = "Window exposes no client UIA controls (canvas/DirectX/custom UI). Use desktop_read { operation: 'ocr', window_id }, desktop_act { action: 'click_ocr', window_id, text }, or desktop_capture { window_id, annotate: true, include_ocr: true }.";
         }
-        return new { snapshot, window_id = window.Id, mode = "full", complete, items, visited, uia_blind = uiaBlind, uia_blind_hint = uiaBlindHint, match_count = find ? matchesCount : (int?)null, needs_narrowing = find && (!complete || pick != "count" && items.Count != 1), diff_reset = since != null ? "Baseline missing, incomplete, expired, or scope changed; use this full result." : null };
+        return new { snapshot, window_id = window.Id, mode = "full", complete, items, tree = wantTree ? FormatUiTree(items, itemIndents, popupTreeBlock) : null, owned_popup = ownedPopup, visited, uia_blind = uiaBlind, uia_blind_hint = uiaBlindHint, match_count = find ? matchesCount : (int?)null, needs_narrowing = find && (!complete || pick != "count" && items.Count != 1), diff_reset = since != null ? "Baseline missing, incomplete, expired, or scope changed; use this full result." : null };
+    }
+
+    private static string FormatUiTree(List<UiItem> items, Dictionary<string, int>? indents, string? popupBlock)
+    {
+        var sb = new StringBuilder();
+        foreach (var item in items)
+        {
+            var depth = indents != null && indents.TryGetValue(item.Ref, out var d) ? d : 0;
+            if (sb.Length > 0) sb.Append('\n');
+            if (depth > 0) sb.Append(' ', depth * 2);
+            sb.Append('[').Append(item.Ref).Append("] ").Append(item.Role);
+            if (!string.IsNullOrEmpty(item.Name))
+                sb.Append(" \"").Append(item.Name.Replace("\r", " ").Replace("\n", " ")).Append('"');
+            if (item.Value != null)
+                sb.Append(" val=\"").Append(Trim(item.Value.Replace("\r", " ").Replace("\n", " "), 80)).Append('"');
+            if (depth <= 1 && !string.IsNullOrEmpty(item.Context))
+                sb.Append(" in \"").Append(Trim(item.Context, 60)).Append('"');
+            var flags = new List<string>();
+            if (item.Enabled == false) flags.Add("disabled");
+            if (item.Checked == true) flags.Add("checked");
+            else if (item.Checked == false) flags.Add("unchecked");
+            if (item.Selected == true) flags.Add("selected");
+            if (!string.IsNullOrEmpty(item.Expanded)) flags.Add("expanded=" + item.Expanded);
+            if (item.Offscreen == true) flags.Add("offscreen");
+            if (item.Password == true) flags.Add("password");
+            if (item.More == true) flags.Add("more");
+            if (flags.Count > 0) sb.Append(" [").Append(string.Join(", ", flags)).Append(']');
+        }
+        if (!string.IsNullOrEmpty(popupBlock))
+        {
+            if (sb.Length > 0) sb.Append('\n');
+            sb.Append(popupBlock);
+        }
+        return sb.ToString();
+    }
+
+    private static string FormatOwnedPopupTree(object popupSummary)
+    {
+        try
+        {
+            var el = JsonSerializer.SerializeToElement(popupSummary, Program.Json);
+            var winId = el.Text("window_id") ?? "popup";
+            var title = el.Text("title") ?? "";
+            var kind = el.Text("surface_kind") ?? "popup";
+            var modal = el.Flag("is_modal") ? " [modal]" : "";
+            var sb = new StringBuilder();
+            sb.Append($"[owned_{kind} {winId}] \"{title}\"{modal}");
+            if (el.Text("dialog_text") is { Length: > 0 } dt)
+                sb.Append($"\n  text \"{dt.Replace("\r", " ").Replace("\n", " ")}\"");
+            if (el.TryGetProperty("controls", out var ctrls) && ctrls.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var c in ctrls.EnumerateArray())
+                    sb.Append($"\n  [{c.Text("ref")}] {c.Text("role")} \"{c.Text("name")}\"");
+            }
+            return sb.ToString();
+        }
+        catch { return ""; }
     }
 
     private static bool IsInteractive(ControlType type)
@@ -534,7 +612,8 @@ internal sealed partial class DesktopService : IDisposable
         var expectation = args.TryGetProperty("expect", out var expect) ? ValidateExpectation(expect) : (Expectation?)null;
         ElementEntry? target = null;
         WindowEntry window;
-        var windowScopedKey = action is "type_text" or "press_key" && !args.TryGetProperty("ref", out _);
+        var background = args.Flag("background");
+        var windowScopedKey = action is "type_text" or "press_key" or "paste" && !args.TryGetProperty("ref", out _);
         if (action == "focus_window" || action is "click_point" or "mouse_move" or "mouse_wheel" or "drag_point" or "click_mark" or "click_ocr" || windowScopedKey) window = GetWindow(args.Text("window_id"));
         else
         {
@@ -555,8 +634,9 @@ internal sealed partial class DesktopService : IDisposable
             _ = ReadExpectation(expectation, target, window);
         }
         var text = args.Text("text", 10000);
+        var html = args.Text("html", 20000);
         var key = args.Text("key", 50);
-        if ((action == "set_value" || action == "type_text" || action == "click_ocr") && string.IsNullOrEmpty(text) && (action != "set_value" || text == null))
+        if ((action == "set_value" || action == "type_text" || action == "paste" || action == "select_text" || action == "click_ocr") && string.IsNullOrEmpty(text) && (action != "set_value" || text == null))
             throw new DesktopError("INVALID_ARGUMENT", "text is required.");
         if (action == "press_key" && key == null) throw new DesktopError("INVALID_ARGUMENT", "key is required.");
         if (target != null && target.Element.Current.IsEnabled && target.Element.Current.IsOffscreen && action != "scroll_into_view" && args.Flag("auto_scroll", true))
@@ -576,12 +656,12 @@ internal sealed partial class DesktopService : IDisposable
         if (target?.Element.Current.IsPassword == true) throw new DesktopError("PASSWORD_FIELD", "Password fields are excluded from this plugin.");
         Native.RequireInputPrivilege(window.Pid);
         if (target != null && target.ElementPid != window.Pid) Native.RequireInputPrivilege(target.ElementPid);
-        if (ControlPresentation.Active && (target != null || windowScopedKey || action is "click_ocr" or "click_mark"))
+        if (!background && ControlPresentation.Active && (target != null || windowScopedKey || action is "click_ocr" or "click_mark"))
         {
             if (Native.IsIconic(window.Handle)) Native.ShowWindow(window.Handle, 9);
             if (!Native.ForegroundOwns(window.Handle)) _ = Native.ActivateWindow(window.Handle);
         }
-        if (Native.GetWindowRect(window.Handle, out var activeWinRect) && activeWinRect.Width > 0 && activeWinRect.Height > 0)
+        if (!background && Native.GetWindowRect(window.Handle, out var activeWinRect) && activeWinRect.Width > 0 && activeWinRect.Height > 0)
             ControlPresentation.FocusMonitor(new Rectangle(activeWinRect.Left, activeWinRect.Top, activeWinRect.Width, activeWinRect.Height));
 
         var scrollDir = action == "scroll" ? args.Text("direction") : null;
@@ -595,21 +675,21 @@ internal sealed partial class DesktopService : IDisposable
         var actionCue = action switch
         {
             "scroll" => scrollDir switch { "up" => PointerCue.ScrollUp, "down" => PointerCue.ScrollDown, "left" => PointerCue.ScrollLeft, "right" => PointerCue.ScrollRight, _ => PointerCue.None },
-            "type_text" or "set_value" or "clear" or "press_key" => PointerCue.TypeKey,
+            "type_text" or "set_value" or "clear" or "press_key" or "paste" => PointerCue.TypeKey,
             _ => PointerCue.None
         };
 
-        if (target != null && action != "scroll_into_view")
+        if (!background && target != null && action != "scroll_into_view")
         {
             var shouldPulse = action is "click" or "check" or "uncheck" or "toggle" or "select" or "expand" or "collapse";
             var isPressable = target.Element.Current.ControlType == ControlType.Button || target.Element.Current.ControlType == ControlType.Hyperlink || target.Element.Current.ControlType == ControlType.MenuItem;
-            CursorOverlay.Highlight(target.Element.Current.BoundingRectangle, action is "focus" or "type_text" or "set_value" or "press_key", shouldPulse, isPressable, actionCaption, waitGlide: true, cue: actionCue);
+            CursorOverlay.Highlight(target.Element.Current.BoundingRectangle, action is "focus" or "type_text" or "set_value" or "press_key" or "paste" or "select_text", shouldPulse, isPressable, actionCaption, waitGlide: true, cue: actionCue);
             if (CursorOverlay.WaitBeforeAction()) _ = Resolve(target.Ref); // Presentation delays cannot waive the normal identity guard.
         }
-        else if (target == null && action is "focus_window" or "type_text" or "press_key")
+        else if (!background && target == null && action is "focus_window" or "type_text" or "press_key" or "paste")
         {
             ControlPresentation.SetActionCaption(actionCaption);
-            if (action is "type_text" or "press_key")
+            if (action is "type_text" or "press_key" or "paste")
             {
                 var focusRect = ResolveWindowInputHighlight(window);
                 if (focusRect is Rectangle fr)
@@ -619,6 +699,7 @@ internal sealed partial class DesktopService : IDisposable
         var observeAfter = args.Text("observe_after") ?? "none";
         var prePulse = observeAfter is "diff" or "snapshot" ? CaptureUiPulse(window, target) : default;
         var delivery = "sent";
+        bool? clipboardRestored = null;
         ControlPresentation.Check();
         switch (action)
         {
@@ -626,7 +707,13 @@ internal sealed partial class DesktopService : IDisposable
                 if (!Native.ActivateWindow(window.Handle)) throw new DesktopError("FOCUS_DENIED", "Windows did not grant foreground focus.", DescribeWindowBlocker(window));
                 break;
             case "click":
-                if (args.TryGetProperty("modifiers", out var pointerModifiers) && pointerModifiers.GetArrayLength() > 0
+                if (background)
+                {
+                    if (target!.Element.TryGetCurrentPattern(InvokePattern.Pattern, out var bgInvoke)) ((InvokePattern)bgInvoke).Invoke();
+                    else if (target.Element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var bgSelect)) ((SelectionItemPattern)bgSelect).Select();
+                    else throw new DesktopError("ACTION_UNSUPPORTED", "Control does not expose a background-safe InvokePattern or SelectionItemPattern. Omit background=true for physical click.");
+                }
+                else if (args.TryGetProperty("modifiers", out var pointerModifiers) && pointerModifiers.GetArrayLength() > 0
                     || args.Text("button") is "right" or "middle"
                     || args.Number("count", 1, 1, 3) > 1)
                 {
@@ -688,9 +775,12 @@ internal sealed partial class DesktopService : IDisposable
             case "scroll_into_view":
                 RequirePattern<ScrollItemPattern>(target!, ScrollItemPattern.Pattern).ScrollIntoView();
                 ControlPresentation.Delay(60);
-                var scrolledBounds = target!.Element.Current.BoundingRectangle;
-                if (!scrolledBounds.IsEmpty && scrolledBounds.Width > 0 && scrolledBounds.Height > 0)
-                    CursorOverlay.Highlight(scrolledBounds, false, false, false, actionCaption, waitGlide: false);
+                if (!background)
+                {
+                    var scrolledBounds = target!.Element.Current.BoundingRectangle;
+                    if (!scrolledBounds.IsEmpty && scrolledBounds.Width > 0 && scrolledBounds.Height > 0)
+                        CursorOverlay.Highlight(scrolledBounds, false, false, false, actionCaption, waitGlide: false);
+                }
                 break;
             case "scroll":
                 var direction = args.Text("direction");
@@ -708,6 +798,10 @@ internal sealed partial class DesktopService : IDisposable
                         ControlPresentation.Check(); scrolling.Scroll(direction == "right" ? increment : direction == "left" ? decrement : ScrollAmount.NoAmount, direction == "down" ? increment : direction == "up" ? decrement : ScrollAmount.NoAmount);
                     }
                 }
+                else if (background)
+                {
+                    throw new DesktopError("ACTION_UNSUPPORTED", "Control does not expose ScrollPattern for background=true scroll.");
+                }
                 else
                 {
                     var wheelPt = ElementPoint(target!, true);
@@ -720,6 +814,30 @@ internal sealed partial class DesktopService : IDisposable
             case "focus":
                 EnsureForeground(window);
                 target!.Element.SetFocus();
+                break;
+            case "paste":
+                EnsureForeground(window);
+                if (target != null)
+                {
+                    if (!IsSelfOrDescendantFocus(AutomationElement.FocusedElement, target))
+                    {
+                        target.Element.SetFocus();
+                        ControlPresentation.Delay(35);
+                    }
+                    if (!IsSelfOrDescendantFocus(AutomationElement.FocusedElement, target) && target.Element.Current.IsKeyboardFocusable)
+                        throw new DesktopError("FOCUS_MISMATCH", "Could not focus this ref before paste. Use focus or click first, or pass window_id without ref for custom/canvas UI.");
+                }
+                var pasteResult = StaDispatcher.Run(() => Native.PasteWithSavedClipboard(text!, html, StaDispatcher.ClipboardOwner, () =>
+                {
+                    EnsureForeground(window);
+                    Native.KeyChord("Ctrl+V");
+                    ControlPresentation.Delay(65);
+                }));
+                clipboardRestored = pasteResult.Restored;
+                break;
+            case "select_text":
+                EnsureForeground(window);
+                SelectTextInElement(target!, text!, args.Text("prefix", 500), args.Text("suffix", 500));
                 break;
             case "type_text":
             case "press_key":
@@ -769,12 +887,12 @@ internal sealed partial class DesktopService : IDisposable
             case "click_ocr": ClickOcr(args, window); break;
             default: throw new DesktopError("INVALID_ARGUMENT", "Unsupported action.");
         }
-        if (action is "focus" or "type_text" or "set_value" or "press_key") CursorOverlay.Caret(Native.CaretRectangle(window.Handle));
+        if (!background && action is "focus" or "type_text" or "set_value" or "press_key" or "paste" or "select_text") CursorOverlay.Caret(Native.CaretRectangle(window.Handle));
         if (expectation == null)
         {
             var obs = ObserveAfterAction(args, window, target, observeAfter, prePulse, expectationWaited: false, delivery, out var obsErr);
             var spawned = DetectSpawnedSurface(window, prePulse.Foreground);
-            return new { delivery, verification = "not_requested", retry = "observe_first", window_id = window.Id, spawned_window = spawned, observation = obs, observation_error = obsErr };
+            return new { delivery, verification = "not_requested", retry = "observe_first", window_id = window.Id, background = background ? true : (bool?)null, clipboard_restored = clipboardRestored, spawned_window = spawned, observation = obs, observation_error = obsErr };
         }
         var timer = Stopwatch.StartNew();
         object? actual = null;
@@ -785,14 +903,64 @@ internal sealed partial class DesktopService : IDisposable
             {
                 var obs = ObserveAfterAction(args, window, target, observeAfter, prePulse, expectationWaited: timer.ElapsedMilliseconds >= 20, delivery, out var obsErr);
                 var spawned = DetectSpawnedSurface(window, prePulse.Foreground);
-                return new { delivery, verification = "passed", property = expectation.Property, actual = ShortActual(actual), window_id = window.Id, spawned_window = spawned, observation = obs, observation_error = obsErr };
+                return new { delivery, verification = "passed", property = expectation.Property, actual = ShortActual(actual), window_id = window.Id, background = background ? true : (bool?)null, clipboard_restored = clipboardRestored, spawned_window = spawned, observation = obs, observation_error = obsErr };
             }
             if (timer.ElapsedMilliseconds >= timeout) break;
             ControlPresentation.Delay(70);
         } while (true);
         var failedObs = ObserveAfterAction(args, window, target, observeAfter, prePulse, expectationWaited: true, delivery, out var failedObsErr);
         var failedSpawned = DetectSpawnedSurface(window, prePulse.Foreground);
-        return new { delivery, verification = "failed", property = expectation.Property, actual = ShortActual(actual), reason = "Postcondition was not observed before timeout. Do not repeat input without reading current state.", retry = "observe_first", window_id = window.Id, spawned_window = failedSpawned, observation = failedObs, observation_error = failedObsErr };
+        return new { delivery, verification = "failed", property = expectation.Property, actual = ShortActual(actual), reason = "Postcondition was not observed before timeout. Do not repeat input without reading current state.", retry = "observe_first", window_id = window.Id, background = background ? true : (bool?)null, clipboard_restored = clipboardRestored, spawned_window = failedSpawned, observation = failedObs, observation_error = failedObsErr };
+    }
+
+    private static bool IsSelfOrDescendantFocus(AutomationElement? focused, ElementEntry target)
+    {
+        if (focused == null) return false;
+        try
+        {
+            for (var cur = focused; cur != null; cur = TreeWalker.ControlViewWalker.GetParent(cur))
+            {
+                if (RuntimeId(cur) == target.RuntimeId) return true;
+                if (cur.Current.NativeWindowHandle == target.Window.Handle.ToInt64()) break;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    private static void SelectTextInElement(ElementEntry target, string text, string? prefix, string? suffix)
+    {
+        var fullQuery = (prefix ?? "") + text + (suffix ?? "");
+        if (target.Element.TryGetCurrentPattern(TextPattern.Pattern, out var rawTp))
+        {
+            var tp = (TextPattern)rawTp;
+            var docRange = tp.DocumentRange;
+            var found = docRange.FindText(fullQuery, false, false) ?? docRange.FindText(fullQuery, false, true);
+            if (found == null)
+                throw new DesktopError("TARGET_NOT_FOUND", "Requested text span was not found in this control.", new { delivery = "not_sent" });
+            if (!string.IsNullOrEmpty(prefix))
+                found.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, prefix.Length);
+            if (!string.IsNullOrEmpty(suffix))
+                found.MoveEndpointByUnit(TextPatternRangeEndpoint.End, TextUnit.Character, -suffix.Length);
+            target.Element.SetFocus();
+            found.Select();
+            return;
+        }
+        var hwnd = new IntPtr(target.Element.Current.NativeWindowHandle);
+        if (hwnd != IntPtr.Zero && target.Element.TryGetCurrentPattern(ValuePattern.Pattern, out var rawVp))
+        {
+            var val = ((ValuePattern)rawVp).Current.Value ?? "";
+            var idx = val.IndexOf(fullQuery, StringComparison.Ordinal);
+            if (idx < 0) idx = val.IndexOf(fullQuery, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+                throw new DesktopError("TARGET_NOT_FOUND", "Requested text span was not found in this edit control.", new { delivery = "not_sent" });
+            var start = idx + (prefix?.Length ?? 0);
+            var end = start + text.Length;
+            target.Element.SetFocus();
+            _ = Native.SendMessage(hwnd, 0x00B1 /* EM_SETSEL */, new IntPtr(start), new IntPtr(end));
+            return;
+        }
+        throw new DesktopError("ACTION_UNSUPPORTED", "Control does not expose UIA TextPattern or Win32 edit selection.", new { delivery = "not_sent" });
     }
 
     private readonly record struct UiPulse(IntPtr Foreground, string Title, string FocusedId, string TargetStamp);
@@ -931,6 +1099,8 @@ internal sealed partial class DesktopService : IDisposable
         "hover" or "mouse_move" => "đang di chuột",
         "drag" or "drag_point" => "đang kéo thả",
         "set_value" or "type_text" => "đang nhập liệu",
+        "paste" => "đang dán nội dung",
+        "select_text" => "đang chọn văn bản",
         "clear" => "đang xóa nội dung",
         "check" or "uncheck" or "toggle" => "đang bật/tắt",
         "select" => "đang chọn",

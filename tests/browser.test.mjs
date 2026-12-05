@@ -202,3 +202,29 @@ test('v1.2 browser OCR read, click_ocr, ocr_text wait, and hybrid capture contra
   assert.throws(()=>valid('browser_wait',{tab_id:'t',condition:'ocr_text',equals:'Loaded',locator:{selector:'#cv'}}));
   assert.throws(()=>valid('browser_capture',{tab_id:'t',include_ocr:true}));
 });
+
+test('chrome_profile, list_chrome_profiles, and pooled CDP connection reuse across sessions work cleanly',async()=>{
+  valid('browser_session',{operation:'list_chrome_profiles'});
+  valid('browser_session',{operation:'start',chrome_profile:'Profile 1'});
+  valid('browser_session',{operation:'start',connection:'existing',chrome_profile:'vanduc141224@gmail.com'});
+  assert.throws(()=>valid('browser_session',{operation:'start',connection:'isolated',chrome_profile:'Profile 1'}));
+  assert.throws(()=>valid('browser_session',{operation:'info',chrome_profile:'Profile 1'}));
+
+  let connects=0,closedBrowser=0,connected=true;
+  const context={setDefaultTimeout(){},setDefaultNavigationTimeout(){},pages:()=>[],on(){},off(){}};
+  const browser={isConnected:()=>connected,contexts:()=>[context],on(){},off(){},async close(){closedBrowser++;connected=false;}};
+  const bridge={userStopped:false,closed:false,async request(){return {ok:true,data:{}};}};
+  const original=chromium.connectOverCDP;
+  chromium.connectOverCDP=async()=>{connects++;return browser;};
+  const controller=new BrowserController(bridge);
+  try {
+    const s1=await controller.request('browser_session',{operation:'start'});
+    assert.equal(s1.ok,true);assert.equal(s1.data.reused_connection,false);assert.equal(connects,1);
+    const e1=await controller.request('browser_session',{operation:'end'});
+    assert.equal(e1.ok,true);assert.equal(e1.data.active,false);assert.equal(closedBrowser,0);
+    const s2=await controller.request('browser_session',{operation:'start'});
+    assert.equal(s2.ok,true);assert.equal(s2.data.reused_connection,true);assert.equal(connects,1);
+    await controller.close({shutdown:true});
+    assert.equal(closedBrowser,1);
+  } finally {chromium.connectOverCDP=original;}
+});

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -220,6 +221,10 @@ export class BrowserController {
       if (name === 'browser_session' && args.operation === 'info') return { ok: true, data: this.#summary() };
       if (name === 'browser_session' && args.operation === 'end') { await this.close(); return { ok: true, data: { ...this.#summary(), ended: true } }; }
       if (name === 'browser_session' && args.operation === 'list_profiles') return { ok: true, data: { profiles: this.#listProfiles(), personal_profile_attached: false } };
+      if (name === 'browser_session' && args.operation === 'list_chrome_profiles') {
+        const info = BrowserController.#readChromeLocalProfiles();
+        return { ok: true, data: { chrome_profiles: info.profiles, count: info.profiles.length, show_picker_on_startup: info.showPickerOnStartup } };
+      }
       if (name === 'browser_session' && args.operation === 'clear_profile') return { ok: true, data: this.#clearProfile(args.profile) };
       if (signal?.aborted) fail('CANCELLED', 'Browser request cancelled before execution.', { delivery: 'not_sent' });
       if (name === 'browser_tabs' && args.operation === 'list') {
@@ -348,7 +353,9 @@ export class BrowserController {
       const channelName = this.channel === 'edge' ? 'msedge' : 'chrome';
       const commonOpts = { channel: channelName, headless: this.headless, chromiumSandbox: true, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false, timeout: 15000, ...(this.headless ? {} : { args: ['--window-position=80,36', '--window-size=1320,920'] }) };
       let reusedAttached = false;
+      let selectedChromeAccount = null;
       if (this.attached) {
+        selectedChromeAccount = await this.#ensureRunningChrome(args);
         let endpoint = BrowserController.#resolveChromeActiveWsUrl() ?? 'chrome';
         // Fixture-only selector. Production never accepts arbitrary CDP endpoints/profile paths from MCP.
         if (process.env.AGY_CHROME_CDP_TEST_ENDPOINT && /^[0-9a-f]{32}$/i.test(process.env.AGY_DESKTOP_TEST_SCOPE ?? '')) {
@@ -380,7 +387,9 @@ export class BrowserController {
             }
           });
         }
-        this.browser = launched; this.context = launched.contexts()[0];
+        const contexts = launched.contexts();
+        this.browser = launched;
+        this.context = (contexts.length > 1 ? [...contexts].reverse().find(c => c.pages().some(p => /^(https?:|chrome:\/\/newtab|about:blank)/i.test(p.url()))) : null) ?? contexts[0];
         if (!this.context) fail('CHROME_CONTEXT_UNAVAILABLE', 'The running Chrome did not provide its default context.');
         this.starterPage = null;
       } else if (this.persistentProfile) {
@@ -423,7 +432,7 @@ export class BrowserController {
         if (boundBrowser) (boundBrowser.off ?? boundBrowser.removeListener)?.call(boundBrowser, 'disconnected', onBrowserDisconnected);
       };
       this.sessionId = 'browser-' + randomUUID();
-      return { ...this.#summary(), reused_connection: reusedAttached };
+      return { ...this.#summary(), reused_connection: reusedAttached, ...(selectedChromeAccount ? { selected_chrome_profile: selectedChromeAccount } : {}) };
     } catch (error) {
       if (persistentCtx) await persistentCtx.close().catch(() => {});
       if (launched && launched !== this.cachedAttachedBrowser) await launched.close().catch(() => {});
@@ -733,6 +742,209 @@ export class BrowserController {
       } catch {}
     }
     return null;
+  }
+  static #findChromeExecutable() {
+    const candidates = [
+      process.env.PROGRAMFILES ? join(process.env.PROGRAMFILES, 'Google', 'Chrome', 'Application', 'chrome.exe') : null,
+      process.env['PROGRAMFILES(X86)'] ? join(process.env['PROGRAMFILES(X86)'], 'Google', 'Chrome', 'Application', 'chrome.exe') : null,
+      process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe') : null
+    ].filter(Boolean);
+    return candidates.find(p => existsSync(p)) ?? null;
+  }
+  static #readChromeLocalProfiles() {
+    if (!process.env.LOCALAPPDATA) return { profiles: [], showPickerOnStartup: null };
+    const localStatePath = join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'User Data', 'Local State');
+    try {
+      if (!existsSync(localStatePath)) return { profiles: [], showPickerOnStartup: null };
+      const parsed = JSON.parse(readFileSync(localStatePath, 'utf8'));
+      const profSection = parsed?.profile ?? {};
+      const cache = profSection.info_cache ?? {};
+      const lastUsed = typeof profSection.last_used === 'string' ? profSection.last_used : '';
+      const activeSet = new Set(Array.isArray(profSection.last_active_profiles) ? profSection.last_active_profiles : []);
+      const showPickerOnStartup = typeof profSection.show_picker_on_startup === 'boolean' ? profSection.show_picker_on_startup : null;
+      const list = [];
+      for (const [dir, raw] of Object.entries(cache)) {
+        if (!/^(Default|Profile \d+)$/.test(dir) || !raw || typeof raw !== 'object') continue;
+        const name = String(raw.name ?? '').trim();
+        const gaia_name = String(raw.gaia_name ?? '').trim();
+        const email = String(raw.user_name ?? '').trim();
+        const display = gaia_name || name || dir;
+        const label = email ? `${display} (${email})` : `${display} [${dir}]`;
+        list.push({
+          dir,
+          name,
+          gaia_name,
+          email,
+          label,
+          is_last_used: dir === lastUsed,
+          was_active: activeSet.has(dir)
+        });
+      }
+      list.sort((a, b) => {
+        if (a.is_last_used !== b.is_last_used) return a.is_last_used ? -1 : 1;
+        if (a.was_active !== b.was_active) return a.was_active ? -1 : 1;
+        if (Boolean(a.email) !== Boolean(b.email)) return a.email ? -1 : 1;
+        return a.dir.localeCompare(b.dir, undefined, { numeric: true });
+      });
+      return { profiles: list, showPickerOnStartup };
+    } catch {
+      return { profiles: [], showPickerOnStartup: null };
+    }
+  }
+  static #resolveChromeProfileChoice(profiles, query) {
+    const raw = String(query ?? '').trim();
+    if (!raw) return null;
+    const lower = raw.toLowerCase();
+    const folded = BrowserController.#foldOcr(raw);
+    const byDir = profiles.find(p => p.dir.toLowerCase() === lower);
+    if (byDir) return byDir;
+    const byEmail = profiles.find(p => p.email && p.email.toLowerCase() === lower);
+    if (byEmail) return byEmail;
+    const byExactLabel = profiles.filter(p => p.label.toLowerCase() === lower || BrowserController.#foldOcr(p.label) === folded);
+    if (byExactLabel.length === 1) return byExactLabel[0];
+    const fuzzy = profiles.filter(p =>
+      (p.email && p.email.toLowerCase().includes(lower)) ||
+      BrowserController.#foldOcr(p.label).includes(folded) ||
+      (p.gaia_name && BrowserController.#foldOcr(p.gaia_name).includes(folded)) ||
+      (p.name && BrowserController.#foldOcr(p.name).includes(folded))
+    );
+    if (fuzzy.length === 1) return fuzzy[0];
+    if (fuzzy.length > 1) {
+      fail('CHROME_PROFILE_AMBIGUOUS', `Multiple Chrome accounts (${fuzzy.length}) match '${bounded(raw, 80)}'. Ask the user which specific account/email to open and pass its dir (e.g. '${fuzzy[0].dir}') or email.`, {
+        candidates: fuzzy
+      });
+    }
+    fail('CHROME_PROFILE_NOT_FOUND', `No local Chrome account matched '${bounded(raw, 80)}'.`, {
+      available_profiles: profiles
+    });
+  }
+  static #probeLoopbackPort(port, timeoutMs = 250) {
+    return new Promise(resolve => {
+      let settled = false;
+      const done = ok => { if (!settled) { settled = true; sock.destroy(); resolve(ok); } };
+      const sock = createConnection({ host: '127.0.0.1', port });
+      sock.setTimeout(timeoutMs);
+      sock.once('connect', () => done(true));
+      sock.once('error', () => done(false));
+      sock.once('timeout', () => done(false));
+    });
+  }
+  static async #waitForChromeCdpReady(maxWaitMs = 6000) {
+    const deadline = Date.now() + maxWaitMs;
+    while (Date.now() < deadline) {
+      const wsUrl = BrowserController.#resolveChromeActiveWsUrl();
+      if (wsUrl) {
+        const m = /^ws:\/\/127\.0\.0\.1:(\d+)\//.exec(wsUrl);
+        if (m && await BrowserController.#probeLoopbackPort(Number(m[1]), 220)) return wsUrl;
+      }
+      await sleep(160);
+    }
+    return null;
+  }
+  static #classifyChromeWindows(windowsReply) {
+    const all = (windowsReply?.data?.windows ?? []).filter(w => String(w.app ?? '').toLowerCase() === 'chrome');
+    const tabWins = [];
+    const pickerWins = [];
+    for (const w of all) {
+      const title = String(w.title ?? '').trim();
+      if (/-\s*Google Chrome$/i.test(title)) tabWins.push(w);
+      else if (/^(Google Chrome|Ai đang dùng Chrome|Who's using Chrome)/i.test(title)) pickerWins.push(w);
+    }
+    return { all, tabWins, pickerWins };
+  }
+  async #ensureRunningChrome(args) {
+    if (!Number.isInteger(this.bridge.child?.pid) || process.env.AGY_DESKTOP_TEST_SCOPE) return null;
+    const { profiles, showPickerOnStartup } = BrowserController.#readChromeLocalProfiles();
+    const winRes = await this.bridge.request('windows', { query: 'chrome', limit: 24 }).catch(() => null);
+    let { tabWins, pickerWins } = BrowserController.#classifyChromeWindows(winRes);
+
+    // 1. If caller did NOT specify chrome_profile yet:
+    if (!args.chrome_profile) {
+      if (tabWins.length > 0) return null; // Chrome already has an active profile browser window open!
+      const chromeExe = BrowserController.#findChromeExecutable();
+      if (!chromeExe) return null;
+
+      if (profiles.length > 1) {
+        if (pickerWins.length === 0 && showPickerOnStartup !== false) {
+          await this.bridge.request('system', { operation: 'launch', app: chromeExe, activate: true }).catch(() => {});
+          await this.bridge.request('system', { operation: 'control_end' }).catch(() => {});
+          await sleep(950);
+          const afterWin = await this.bridge.request('windows', { query: 'chrome', limit: 24 }).catch(() => null);
+          ({ tabWins, pickerWins } = BrowserController.#classifyChromeWindows(afterWin));
+          if (tabWins.length > 0 && pickerWins.length === 0) {
+            await BrowserController.#waitForChromeCdpReady(5000);
+            return null;
+          }
+        }
+        await this.bridge.request('system', { operation: 'control_end' }).catch(() => {});
+        fail('CHROME_PROFILE_SELECTION_REQUIRED', 'Multiple Chrome accounts are available on this PC. Ask the user which Chrome account to open (showing name + email), then call browser_session start with chrome_profile set to the chosen dir (e.g. "Profile 1") or email.', {
+          chrome_launched: pickerWins.length > 0,
+          picker_open: pickerWins.length > 0,
+          picker_window_id: pickerWins[0]?.id ?? null,
+          profiles
+        });
+      }
+
+      // Single profile: launch Chrome directly and wait for CDP port
+      await this.bridge.request('system', { operation: 'launch', app: chromeExe, activate: true }).catch(() => {});
+      await this.bridge.request('system', { operation: 'control_end' }).catch(() => {});
+      await BrowserController.#waitForChromeCdpReady(6000);
+      return profiles[0] ?? null;
+    }
+
+    // 2. Caller specified chrome_profile (user answered which account to open!):
+    const chosen = profiles.length > 0
+      ? BrowserController.#resolveChromeProfileChoice(profiles, args.chrome_profile)
+      : { dir: String(args.chrome_profile).trim(), name: String(args.chrome_profile).trim(), gaia_name: '', email: '', label: String(args.chrome_profile).trim() };
+    const chromeExe = BrowserController.#findChromeExecutable();
+    if (!chromeExe) return chosen;
+
+    let clickedPickerCard = false;
+    if (pickerWins.length > 0) {
+      const pickerWin = pickerWins[0];
+      const foldedEmail = BrowserController.#foldOcr(chosen.email);
+      const foldedGaia = BrowserController.#foldOcr(chosen.gaia_name);
+      const foldedName = BrowserController.#foldOcr(chosen.name);
+      const duplicateDisplayCount = profiles.filter(p =>
+        (foldedGaia && BrowserController.#foldOcr(p.gaia_name) === foldedGaia) ||
+        (foldedName && BrowserController.#foldOcr(p.name) === foldedName)
+      ).length;
+
+      const obs = await this.bridge.request('observe', { window_id: pickerWin.id, depth: 8, limit: 120 }).catch(() => null);
+      const items = (obs?.data?.items ?? []).filter(it =>
+        it.enabled !== false && it.offscreen !== true && ['button', 'listitem', 'group', 'custom', 'hyperlink'].includes(it.role)
+      );
+      const emailMatches = foldedEmail
+        ? items.filter(it => BrowserController.#foldOcr(it.name).includes(foldedEmail))
+        : [];
+      const nameMatches = duplicateDisplayCount <= 1
+        ? items.filter(it => {
+            const fn = BrowserController.#foldOcr(it.name);
+            return fn && ((foldedGaia && fn.includes(foldedGaia)) || (foldedName && fn.includes(foldedName)));
+          })
+        : [];
+      const targetCard = emailMatches.length === 1 ? emailMatches[0] : (nameMatches.length === 1 ? nameMatches[0] : null);
+      if (targetCard) {
+        const actRes = await this.bridge.request('act', { action: 'click', ref: targetCard.ref }).catch(() => null);
+        clickedPickerCard = actRes?.ok === true;
+      }
+    }
+
+    if (!clickedPickerCard) {
+      await this.bridge.request('system', {
+        operation: 'launch',
+        app: chromeExe,
+        args: [`--profile-directory=${chosen.dir}`],
+        activate: true
+      }).catch(() => {});
+      if (pickerWins.length > 0) {
+        await sleep(350);
+        await this.bridge.request('system', { operation: 'close_window', window_id: pickerWins[0].id }).catch(() => {});
+      }
+    }
+    await this.bridge.request('system', { operation: 'control_end' }).catch(() => {});
+    await BrowserController.#waitForChromeCdpReady(6500);
+    return chosen;
   }
   static #foldOcr(s) {
     return String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\u0110\u0111]/g, 'd').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -1632,6 +1844,9 @@ export class BrowserController {
           if (pages.some(page => !page.isClosed())) { this.browser = browser; this.context = context; fail('BROWSER_CLOSE_UNCONFIRMED', 'An agent work tab did not close. Personal Chrome was left open; the session remains scoped.'); }
           if (!shutdown) {
             return;
+          }
+          if (this.cachedAttachedBrowser === target) {
+            this.cachedAttachedBrowser = null; this.cachedAttachedEndpoint = null;
           }
         }
         try { await target.close(); }

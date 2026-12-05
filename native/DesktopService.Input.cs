@@ -243,6 +243,30 @@ internal sealed partial class DesktopService
         }
     }
 
+    private bool TryPhysicalClickOnElement(JsonElement args, ElementEntry target)
+    {
+        try
+        {
+            var bounds = target.Element.Current.BoundingRectangle;
+            if (bounds.IsEmpty || bounds.Width < 2 || bounds.Height < 2) return false;
+            var pt = new Native.Point((int)(bounds.X + bounds.Width / 2), (int)(bounds.Y + bounds.Height / 2));
+            if (!Native.ForegroundOwns(target.Window.Handle)) return false;
+            if (Native.GetAncestor(Native.WindowFromPoint(pt), 2) != target.Window.Handle) return false;
+            var hit = AutomationElement.FromPoint(new System.Windows.Point(pt.X, pt.Y));
+            var matches = false;
+            for (var depth = 0; hit != null && depth < 40; depth++, hit = TreeWalker.ControlViewWalker.GetParent(hit))
+            {
+                if (RuntimeId(hit) == target.RuntimeId) { matches = true; break; }
+            }
+            if (!matches) return false;
+            var button = args.Text("button") ?? "left";
+            var count = args.Number("count", 1, 1, 3);
+            Native.WithPointerModifiers(args, () => Native.ClickAt(pt.X, pt.Y, button, count));
+            return true;
+        }
+        catch { return false; }
+    }
+
     private void PhysicalElementAction(JsonElement args, ElementEntry target, string action)
     {
         var from = ElementPoint(target);

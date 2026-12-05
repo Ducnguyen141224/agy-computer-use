@@ -116,6 +116,7 @@ internal sealed class PointerPresenter : Form
     private PointF? lastVirtualPoint;
     private int lastOsX = int.MinValue, lastOsY = int.MinValue;
     private bool driveOsCursor;
+    private bool virtualCursorMode;
     private byte overlayAlpha = 255;
     private bool hidden = true;
     private bool resourcesReleased;
@@ -210,18 +211,25 @@ internal sealed class PointerPresenter : Form
         Native.SetCursorPos(x, y);
     }
 
-    internal int MovePointer(Point point, bool clicked, bool immediate = false, PointerCue cue = PointerCue.None, float targetSize = 28f)
+    internal void SetVirtualMode(bool virtualOnly)
     {
-        if (hidden) Wake(point);
+        virtualCursorMode = virtualOnly;
+        if (virtualOnly) driveOsCursor = false;
+    }
+
+    internal int MovePointer(Point point, bool clicked, bool immediate = false, PointerCue cue = PointerCue.None, float targetSize = 28f, bool virtualOnly = false)
+    {
+        virtualCursorMode = virtualOnly;
+        if (hidden) Wake(point, virtualOnly);
         if (hidden) return 0;
         SyncDisplayMetrics(point);
         overlayAlpha = 255;
         var now = Now;
-        if (now - moved >= duration && Native.GetPhysicalCursorPos(out var realCur))
+        if (!virtualOnly && now - moved >= duration && Native.GetPhysicalCursorPos(out var realCur))
         {
             origin = target = new(realCur.X, realCur.Y);
         }
-        driveOsCursor = Native.InteractiveDesktop();
+        driveOsCursor = !virtualOnly && Native.InteractiveDesktop();
         lastVirtualPoint = point;
         lastActiveTick = Environment.TickCount64;
         var resolvedCue = cue != PointerCue.None ? cue : (clicked ? PointerCue.Click : PointerCue.None);
@@ -346,12 +354,26 @@ internal sealed class PointerPresenter : Form
         return (new((float)px, (float)py), new((float)vx, (float)vy), new((float)ax, (float)ay));
     }
 
-    internal void Wake(Point? initialTarget = null)
+    internal void Wake(Point? initialTarget = null, bool virtualOnly = false)
     {
         if (CursorOverlay.HasEnabledProfile) { Rest(); return; }
+        virtualCursorMode = virtualOnly;
+        if (virtualOnly) driveOsCursor = false;
         overlayAlpha = 255;
+        if (virtualOnly && initialTarget == null)
+        {
+            // In browser virtual-cursor mode, wait until a browser cue target arrives so no cursor spawns over the user's personal mouse.
+            return;
+        }
         if (!hidden) { PromoteTopMost(); return; }
-        if (Native.GetPhysicalCursorPos(out var cur))
+        if (virtualOnly)
+        {
+            if (lastVirtualPoint is PointF recentVirt && Environment.TickCount64 - lastActiveTick < 15000)
+                origin = target = recentVirt;
+            else if (initialTarget is Point initPt)
+                origin = target = new(Math.Max(0, initPt.X - 96), Math.Max(0, initPt.Y - 64));
+        }
+        else if (Native.GetPhysicalCursorPos(out var cur))
         {
             origin = target = new(cur.X, cur.Y);
         }
@@ -501,7 +523,7 @@ internal sealed class PointerPresenter : Form
         {
             DrawCue(now - cueAt, tipX, tipY, renderedScale);
         }
-        if (!Native.InteractiveDesktop())
+        if (virtualCursorMode || !Native.InteractiveDesktop())
             FillArrowPolygon(tipX, tipY, renderedScale);
         layer.Present(Handle, left, top, overlayAlpha);
         if (lastFrame > 0 && now - lastFrame < 100) { intervals.Enqueue(now - lastFrame); if (intervals.Count > 240) intervals.Dequeue(); }
@@ -514,8 +536,11 @@ internal sealed class PointerPresenter : Form
         var sorted = intervals.Order().ToArray();
         return new
         {
-            renderer = "hardware OS cursor + 112x112 premultiplied-alpha aura/cue surface",
-            drives_os_cursor = true,
+            renderer = virtualCursorMode
+                ? "virtual browser pointer + 112x112 premultiplied-alpha surface (OS mouse untouched)"
+                : "hardware OS cursor + 112x112 premultiplied-alpha aura/cue surface",
+            drives_os_cursor = !virtualCursorMode,
+            cursor_mode = virtualCursorMode ? "browser_virtual" : "desktop_os_cursor",
             thread = "dedicated presentation STA",
             pointer_fill = "#111111",
             pointer_outline = "#F7FCFF",

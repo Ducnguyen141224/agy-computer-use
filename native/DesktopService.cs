@@ -626,7 +626,16 @@ internal sealed partial class DesktopService : IDisposable
                 if (!Native.ActivateWindow(window.Handle)) throw new DesktopError("FOCUS_DENIED", "Windows did not grant foreground focus.", DescribeWindowBlocker(window));
                 break;
             case "click":
-                if (args.TryGetProperty("modifiers", out var pointerModifiers) && pointerModifiers.GetArrayLength() > 0) PhysicalElementAction(args, target!, action);
+                if (args.TryGetProperty("modifiers", out var pointerModifiers) && pointerModifiers.GetArrayLength() > 0
+                    || args.Text("button") is "right" or "middle"
+                    || args.Number("count", 1, 1, 3) > 1)
+                {
+                    PhysicalElementAction(args, target!, action);
+                }
+                else if (ControlPresentation.Active && TryPhysicalClickOnElement(args, target!))
+                {
+                    // Executed real OS mouse click at the target's verified visible point.
+                }
                 else if (target!.Element.TryGetCurrentPattern(InvokePattern.Pattern, out var invoke)) ((InvokePattern)invoke).Invoke();
                 else LegacyDefaultAction(target);
                 break;

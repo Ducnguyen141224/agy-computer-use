@@ -31,6 +31,7 @@ internal static class ControlPresentation
     private static int owners;
     private static int taskActive;
     private static int flowLatched;
+    private static int suppressScreenChrome;
     private static long lastArmedTick;
     private static int stopNotified;
     private static long until;
@@ -123,6 +124,7 @@ internal static class ControlPresentation
     {
         Interlocked.Exchange(ref taskActive, 0);
         Interlocked.Exchange(ref flowLatched, 0);
+        Interlocked.Exchange(ref suppressScreenChrome, 0);
         Interlocked.Exchange(ref until, 0);
         transientBannerLabel = null;
         if (form != null)
@@ -141,12 +143,13 @@ internal static class ControlPresentation
         return Status();
     }
 
-    internal static IDisposable Begin(string? caption = null)
+    internal static IDisposable Begin(string? caption = null, bool virtualCursor = false)
     {
         Check();
         EnsureHookThread();
         var nowTick = Environment.TickCount64;
         Interlocked.Exchange(ref lastArmedTick, nowTick);
+        Interlocked.Exchange(ref suppressScreenChrome, virtualCursor ? 1 : 0);
         if (Volatile.Read(ref taskActive) != 0)
             Interlocked.Exchange(ref flowLatched, 1);
         PresentationDispatcher.Run(() =>
@@ -161,12 +164,22 @@ internal static class ControlPresentation
             Interlocked.Exchange(ref until, 0);
             try
             {
-                form.Wake();
-                var initialMonitor = ResolveInitialBannerMonitor();
-                banner.ShowBanner(CurrentBannerText(), 255, initialMonitor);
-                pointer.Wake();
+                if (virtualCursor)
+                {
+                    form.Rest();
+                    banner.Rest();
+                    visible = false;
+                }
+                else
+                {
+                    form.Wake();
+                    var initialMonitor = ResolveInitialBannerMonitor();
+                    banner.ShowBanner(CurrentBannerText(), 255, initialMonitor);
+                    visible = true;
+                }
+                pointer.SetVirtualMode(virtualCursor);
+                pointer.Wake(null, virtualCursor);
                 RestackZOrder();
-                visible = true;
                 WindowHandle = form.Handle;
                 BannerWindowHandle = banner.Handle;
                 PointerWindowHandle = pointer.Handle;
@@ -222,6 +235,8 @@ internal static class ControlPresentation
         flow_latched = FlowSustained,
         task_active = Volatile.Read(ref taskActive) != 0 && !Paused,
         rendered = visible && WindowHandle != IntPtr.Zero,
+        screen_border_suppressed = Volatile.Read(ref suppressScreenChrome) != 0,
+        pointer_visible = pointer != null && PresentationDispatcher.Run(() => pointer?.Visible == true),
         border = PresentationTheme.EdgeHex,
         escape_to_stop = true,
         idle_hide_ms = IdleHideMs,
@@ -239,6 +254,7 @@ internal static class ControlPresentation
     {
         Interlocked.Exchange(ref taskActive, 0);
         Interlocked.Exchange(ref flowLatched, 0);
+        Interlocked.Exchange(ref suppressScreenChrome, 0);
         Interlocked.Exchange(ref until, 0);
         Stopped.Set();
         var first = Interlocked.Exchange(ref stopNotified, 1) == 0;
@@ -281,8 +297,8 @@ internal static class ControlPresentation
         activeBannerTick = Environment.TickCount64;
         if (activeBannerMonitor == mon) return;
         activeBannerMonitor = mon;
-        if (banner != null)
-            PresentationDispatcher.Post(() => { if (Active && banner?.Visible == true) banner.ShowBanner(CurrentBannerText(), 255, activeBannerMonitor); });
+        if (banner != null && Volatile.Read(ref suppressScreenChrome) == 0)
+            PresentationDispatcher.Post(() => { if (Active && Volatile.Read(ref suppressScreenChrome) == 0 && banner?.Visible == true) banner.ShowBanner(CurrentBannerText(), 255, activeBannerMonitor); });
     }
 
     internal static void FocusMonitor(Rectangle rect)
@@ -296,7 +312,8 @@ internal static class ControlPresentation
         var normalized = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
         if (pinnedBannerLabel == normalized) return;
         pinnedBannerLabel = normalized;
-        if (banner != null) PresentationDispatcher.Post(() => { if (Active && banner?.Visible == true) banner.ShowBanner(CurrentBannerText(), 255, activeBannerMonitor); });
+        if (banner != null && Volatile.Read(ref suppressScreenChrome) == 0)
+            PresentationDispatcher.Post(() => { if (Active && Volatile.Read(ref suppressScreenChrome) == 0 && banner?.Visible == true) banner.ShowBanner(CurrentBannerText(), 255, activeBannerMonitor); });
     }
 
     internal static void SetActionCaption(string? text)
@@ -304,11 +321,11 @@ internal static class ControlPresentation
         var normalized = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
         if (transientBannerLabel == normalized) return;
         transientBannerLabel = normalized;
-        if (banner != null && pinnedBannerLabel == null)
-            PresentationDispatcher.Post(() => { if (Active && banner?.Visible == true) banner.ShowBanner(CurrentBannerText(), 255, activeBannerMonitor); });
+        if (banner != null && pinnedBannerLabel == null && Volatile.Read(ref suppressScreenChrome) == 0)
+            PresentationDispatcher.Post(() => { if (Active && Volatile.Read(ref suppressScreenChrome) == 0 && banner?.Visible == true) banner.ShowBanner(CurrentBannerText(), 255, activeBannerMonitor); });
     }
 
-    internal static bool Approach(Rectangle? bounds, Point? point, bool pulse, string? actionCaption = null, bool immediate = false, bool waitGlide = true, PointerCue cue = PointerCue.None)
+    internal static bool Approach(Rectangle? bounds, Point? point, bool pulse, string? actionCaption = null, bool immediate = false, bool waitGlide = true, PointerCue cue = PointerCue.None, bool virtualCursor = false)
     {
         if (!Active) return false;
         if (actionCaption != null) SetActionCaption(actionCaption);
@@ -322,7 +339,7 @@ internal static class ControlPresentation
         var glideMs = 0;
         if (targetPoint is Point pt && !CursorOverlay.HasEnabledProfile)
         {
-            glideMs = PresentationDispatcher.Run(() => Active && pointer != null ? pointer.MovePointer(pt, pulse, immediate, cue, targetSize) : 0);
+            glideMs = PresentationDispatcher.Run(() => Active && pointer != null ? pointer.MovePointer(pt, pulse, immediate, cue, targetSize, virtualCursor) : 0);
         }
         var waited = false;
         if (waitGlide && glideMs > 0)
@@ -385,6 +402,7 @@ internal static class ControlPresentation
         CursorOverlay.Suspend(true);
         Interlocked.Exchange(ref taskActive, 0);
         Interlocked.Exchange(ref flowLatched, 0);
+        Interlocked.Exchange(ref suppressScreenChrome, 0);
         Interlocked.Exchange(ref until, 0);
         StopHookThread();
         if (form != null)
@@ -454,6 +472,13 @@ internal static class ControlPresentation
                 if (Active)
                 {
                     fadeStartedTick = 0;
+                    if (Volatile.Read(ref suppressScreenChrome) != 0)
+                    {
+                        if (Visible) Hide();
+                        banner?.Rest();
+                        visible = false;
+                        return;
+                    }
                     if (Bounds != SystemInformation.VirtualScreen) { Bounds = SystemInformation.VirtualScreen; DrawArtwork(255); }
                     else if (currentAlpha != 255) SetAlpha(255);
                     if (!Visible) { Wake(); visible = true; }

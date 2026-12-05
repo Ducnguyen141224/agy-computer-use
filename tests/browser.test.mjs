@@ -34,7 +34,7 @@ test('existing Chrome connection failure never falls back to a new profile',asyn
   try {
     const reply=await controller.request('browser_session',{operation:'start'});
     assert.equal(reply.error?.code,'CHROME_CONNECTION_REQUIRED');assert.equal(reply.error.details.fallback_opened,false);
-    assert.equal(endpoint,'chrome');assert.equal(launched,false);assert.equal(controller.scoped,false);
+    assert.match(endpoint,/^(chrome|ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[0-9a-f-]+)$/i);assert.equal(launched,false);assert.equal(controller.scoped,false);
   } finally {chromium.connectOverCDP=originalConnect;chromium.launch=originalLaunch;}
 });
 

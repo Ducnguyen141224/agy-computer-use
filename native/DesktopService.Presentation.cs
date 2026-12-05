@@ -20,7 +20,7 @@ internal sealed partial class DesktopService
             EnsureDesktop(); ControlPresentation.Check();
             if (presentationLeases.Count >= 8) throw new DesktopError("INPUT_BUSY", "Too many active presentation leases.");
             var token = Guid.NewGuid().ToString("N");
-            presentationLeases[token] = ControlPresentation.Begin(args.Text("label", 160));
+            presentationLeases[token] = ControlPresentation.Begin(args.Text("label", 160), virtualCursor: true);
             return new { token };
         }
         if (op == "end")
@@ -90,10 +90,13 @@ internal sealed partial class DesktopService
 
             if (screenPt is Point pt)
             {
+                // Raise browser Z-order with SWP_NOACTIVATE (0x0010) if covered so the virtual cursor is visible without stealing focus or OS mouse.
                 var hitTop = Native.GetAncestor(Native.WindowFromPoint(new Native.Point(pt.X, pt.Y)), 2);
                 if (hitTop != browserHwnd)
                 {
-                    _ = Native.ActivateWindow(browserHwnd);
+                    const uint noMoveSizeActivate = 0x0001 | 0x0002 | 0x0010;
+                    _ = Native.SetWindowPos(browserHwnd, new IntPtr(-1), 0, 0, 0, 0, noMoveSizeActivate);
+                    _ = Native.SetWindowPos(browserHwnd, new IntPtr(-2), 0, 0, 0, 0, noMoveSizeActivate);
                     hitTop = Native.GetAncestor(Native.WindowFromPoint(new Native.Point(pt.X, pt.Y)), 2);
                 }
                 if (hitTop != browserHwnd) return new { cued = false, obscured = true };
@@ -101,7 +104,7 @@ internal sealed partial class DesktopService
                 var immediate = args.Flag("immediate");
                 var waitGlide = args.Flag("wait_glide", true);
                 var cue = ParseCueName(args.Text("cue", 32));
-                ControlPresentation.Approach(screenBox, pt, pulse, label, immediate, waitGlide, cue);
+                ControlPresentation.Approach(screenBox, pt, pulse, label, immediate, waitGlide, cue, virtualCursor: true);
                 return new { cued = true };
             }
             return new { cued = false };

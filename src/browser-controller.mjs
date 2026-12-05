@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -236,8 +236,11 @@ export class BrowserController {
         }
         if (this.bridge.userStopped || this.interrupted === 'USER_STOPPED') fail('USER_STOPPED', 'Escape stopped control; no new input was sent.', { delivery: 'not_sent' });
         if (signal?.aborted) fail('CANCELLED', 'Request cancelled before input.', { delivery: 'not_sent' });
-        // Select only our work tab when sending input; reads never switch foreground tabs.
-        if (!this.headless && entry && !entry.page.isClosed()) await entry.page.bringToFront().catch(() => {});
+        // Select only our work tab when hidden inside Chrome; never steal OS window focus if already active in its window.
+        if (!this.headless && entry && !entry.page.isClosed()) {
+          const isHidden = await entry.page.evaluate(() => document.visibilityState === 'hidden').catch(() => false);
+          if (isHidden) await entry.page.bringToFront().catch(() => {});
+        }
         if (finishing || cancelled || signal?.aborted) fail(cancelled ?? 'CANCELLED', 'Request expired before input.', { delivery: 'not_sent' });
         mutating = true;
         if (entry && !tabMutationCounted) {
@@ -326,17 +329,20 @@ export class BrowserController {
     let launched = null, persistentCtx = null;
     try {
       const channelName = this.channel === 'edge' ? 'msedge' : 'chrome';
-      const commonOpts = { channel: channelName, headless: this.headless, chromiumSandbox: true, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false, timeout: 15000 };
+      const commonOpts = { channel: channelName, headless: this.headless, chromiumSandbox: true, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false, timeout: 15000, ...(this.headless ? {} : { args: ['--window-position=80,36', '--window-size=1320,920'] }) };
       if (this.attached) {
-        let endpoint = 'chrome';
+        let endpoint = BrowserController.#resolveChromeActiveWsUrl() ?? 'chrome';
         // Fixture-only selector. Production never accepts arbitrary CDP endpoints/profile paths from MCP.
         if (process.env.AGY_CHROME_CDP_TEST_ENDPOINT && /^[0-9a-f]{32}$/i.test(process.env.AGY_DESKTOP_TEST_SCOPE ?? '')) {
           const url = new URL(process.env.AGY_CHROME_CDP_TEST_ENDPOINT);
           if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.username || url.password) fail('INVALID_ARGUMENT', 'Test CDP endpoint must be loopback HTTP.');
           endpoint = url.href;
         }
-        try { launched = await chromium.connectOverCDP(endpoint, { noDefaults: true, timeout: 30000 }); }
-        catch { fail('CHROME_CONNECTION_REQUIRED', 'Open chrome://inspect/#remote-debugging in your running Chrome, enable remote debugging and approve Chrome\'s connection prompt. No separate browser/profile was opened.', { settings_url: 'chrome://inspect/#remote-debugging', fallback_opened: false }); }
+        try {
+          launched = await chromium.connectOverCDP(endpoint, { noDefaults: true, timeout: 35000 });
+        } catch {
+          fail('CHROME_CONNECTION_REQUIRED', 'Open chrome://inspect/#remote-debugging in your running Chrome, enable remote debugging and approve Chrome\'s connection prompt. No separate browser/profile was opened.', { settings_url: 'chrome://inspect/#remote-debugging', fallback_opened: false });
+        }
         if (generation !== this.generation) { await launched.close(); fail('CANCELLED', 'Chrome connection was cancelled.'); }
         this.browser = launched; this.context = launched.contexts()[0];
         if (!this.context) fail('CHROME_CONTEXT_UNAVAILABLE', 'The running Chrome did not provide its default context.');
@@ -597,6 +603,26 @@ export class BrowserController {
     return { handle, info, owned: true };
   }
   #ref(entry, handle, info) { const ref = 'b' + (++this.refSeq); entry.refs.set(ref, { handle, identity: identity(info), expires: Date.now() + 60000, revision: entry.revision }); return ref; }
+  static #resolveChromeActiveWsUrl() {
+    if (!process.env.LOCALAPPDATA) return null;
+    const candidates = [
+      join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'User Data', 'DevToolsActivePort'),
+      join(process.env.LOCALAPPDATA, 'Google', 'Chrome Beta', 'User Data', 'DevToolsActivePort'),
+      join(process.env.LOCALAPPDATA, 'Google', 'Chrome SxS', 'User Data', 'DevToolsActivePort')
+    ];
+    for (const file of candidates) {
+      try {
+        if (!existsSync(file)) continue;
+        const [rawPort, rawPath] = readFileSync(file, 'utf8').trim().split(/\r?\n/);
+        const port = Number((rawPort ?? '').trim());
+        const wsPath = (rawPath ?? '').trim();
+        if (Number.isInteger(port) && port > 0 && port < 65536 && /^\/devtools\/browser\/[0-9a-f-]+$/i.test(wsPath)) {
+          return `ws://127.0.0.1:${port}${wsPath}`;
+        }
+      } catch {}
+    }
+    return null;
+  }
   static #foldOcr(s) {
     return String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\u0110\u0111]/g, 'd').replace(/\s+/g, ' ').trim().toLowerCase();
   }

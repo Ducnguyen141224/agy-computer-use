@@ -13,6 +13,7 @@ Push-Location -LiteralPath $projectRoot
 try {
     & npm.cmd ci --no-audit --no-fund
     if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
+    Get-Process AgyComputerUse -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$projectRoot*" } | Stop-Process -Force -ErrorAction SilentlyContinue
     & dotnet build native/AgyComputerUse.csproj -c Release --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Native helper build failed. Install .NET SDK 10 with the Windows Desktop runtime.' }
     & $nodeCommand (Join-Path $projectRoot 'scripts\build-plugin.mjs')
@@ -59,7 +60,7 @@ try {
         $installedViaCli = $false
         if ($null -ne $agyCmd) {
             try {
-                & $agyCmd.Source plugin install $pluginSrc | Out-Null
+                & $agyCmd.Source plugin install $pluginSrc 2>$null | Out-Null
                 if ($LASTEXITCODE -eq 0) { $installedViaCli = $true }
             } catch {}
         }

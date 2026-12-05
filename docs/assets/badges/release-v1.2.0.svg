@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="28" role="img" aria-label="PLUGIN ANTIGRAVITY: WINDOWS V1.2.0">
+  <title>PLUGIN ANTIGRAVITY: WINDOWS V1.2.0</title>
+  <g shape-rendering="crispEdges">
+    <rect width="122" height="28" fill="#1E293B"/>
+    <rect x="122" width="134" height="28" fill="#1C84F0"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="100">
+    <text x="610" y="175" transform="scale(.1)">PLUGIN ANTIGRAVITY</text>
+    <text x="1890" y="175" transform="scale(.1)" font-weight="bold">WINDOWS V1.2.0</text>
+  </g>
+</svg>

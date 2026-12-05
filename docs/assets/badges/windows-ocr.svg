@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="166" height="20" role="img" aria-label="Windows OCR: Zero-Token">
+  <title>Windows OCR: Zero-Token</title>
+  <g shape-rendering="crispEdges">
+    <rect width="86" height="20" fill="#555"/>
+    <rect x="86" width="80" height="20" fill="#0078D4"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="110">
+    <text x="430" y="140" transform="scale(.1)">Windows OCR</text>
+    <text x="1260" y="140" transform="scale(.1)" font-weight="bold">0 Token</text>
+  </g>
+</svg>

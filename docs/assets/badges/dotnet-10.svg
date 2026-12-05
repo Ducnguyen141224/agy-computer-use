@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="20" role="img" aria-label=".NET 10: C# UIA3">
+  <title>.NET 10: C# UIA3</title>
+  <g shape-rendering="crispEdges">
+    <rect width="58" height="20" fill="#555"/>
+    <rect x="58" width="70" height="20" fill="#512BD4"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="110">
+    <text x="290" y="140" transform="scale(.1)">.NET 10</text>
+    <text x="930" y="140" transform="scale(.1)" font-weight="bold">C# UIA3</text>
+  </g>
+</svg>

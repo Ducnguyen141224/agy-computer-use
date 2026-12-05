@@ -111,6 +111,8 @@ export class BrowserController {
     this.workflowActivityToken = null; this.workflowActivityGen = 0;
     this.mutatingTabCount = 0; this.lastTabActionAt = 0; this.creatingTab = false;
     this.presentedTabId = null;
+    this.cachedAttachedBrowser = null; this.cachedAttachedEndpoint = null;
+    this.sessionCleanupListeners = null;
     this.stopWaiters = new Set();
   }
   get active() { return (this.browser ? this.browser.isConnected() : !this.contextClosed) && !!this.context; }
@@ -345,6 +347,7 @@ export class BrowserController {
     try {
       const channelName = this.channel === 'edge' ? 'msedge' : 'chrome';
       const commonOpts = { channel: channelName, headless: this.headless, chromiumSandbox: true, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false, timeout: 15000, ...(this.headless ? {} : { args: ['--window-position=80,36', '--window-size=1320,920'] }) };
+      let reusedAttached = false;
       if (this.attached) {
         let endpoint = BrowserController.#resolveChromeActiveWsUrl() ?? 'chrome';
         // Fixture-only selector. Production never accepts arbitrary CDP endpoints/profile paths from MCP.
@@ -353,12 +356,30 @@ export class BrowserController {
           if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.username || url.password) fail('INVALID_ARGUMENT', 'Test CDP endpoint must be loopback HTTP.');
           endpoint = url.href;
         }
-        try {
-          launched = await chromium.connectOverCDP(endpoint, { noDefaults: true, timeout: 35000 });
-        } catch {
-          fail('CHROME_CONNECTION_REQUIRED', 'Open chrome://inspect/#remote-debugging in your running Chrome, enable remote debugging and approve Chrome\'s connection prompt. No separate browser/profile was opened.', { settings_url: 'chrome://inspect/#remote-debugging', fallback_opened: false });
+        if (this.cachedAttachedBrowser?.isConnected() && this.cachedAttachedEndpoint === endpoint && this.cachedAttachedBrowser.contexts()[0]) {
+          launched = this.cachedAttachedBrowser;
+          reusedAttached = true;
+        } else {
+          if (this.cachedAttachedBrowser) {
+            const stale = this.cachedAttachedBrowser;
+            this.cachedAttachedBrowser = null; this.cachedAttachedEndpoint = null;
+            await stale.close().catch(() => {});
+          }
+          try {
+            launched = await chromium.connectOverCDP(endpoint, { noDefaults: true, timeout: 35000 });
+          } catch {
+            fail('CHROME_CONNECTION_REQUIRED', 'Open chrome://inspect/#remote-debugging in your running Chrome, enable remote debugging and approve Chrome\'s connection prompt. No separate browser/profile was opened.', { settings_url: 'chrome://inspect/#remote-debugging', fallback_opened: false });
+          }
+          if (generation !== this.generation) { await launched.close(); fail('CANCELLED', 'Chrome connection was cancelled.'); }
+          this.cachedAttachedBrowser = launched;
+          this.cachedAttachedEndpoint = endpoint;
+          launched.on('disconnected', () => {
+            if (this.cachedAttachedBrowser === launched) {
+              this.cachedAttachedBrowser = null;
+              this.cachedAttachedEndpoint = null;
+            }
+          });
         }
-        if (generation !== this.generation) { await launched.close(); fail('CANCELLED', 'Chrome connection was cancelled.'); }
         this.browser = launched; this.context = launched.contexts()[0];
         if (!this.context) fail('CHROME_CONTEXT_UNAVAILABLE', 'The running Chrome did not provide its default context.');
         this.starterPage = null;
@@ -380,7 +401,8 @@ export class BrowserController {
         this.starterPage = null;
       }
       this.context.setDefaultTimeout(5000); this.context.setDefaultNavigationTimeout(5000);
-      this.context.on('page', page => {
+      const boundContext = this.context, boundBrowser = this.browser;
+      const onPage = page => {
         if (generation !== this.generation || !this.context) return;
         if (!this.attached) { if (page !== this.starterPage) this.#register(page, false); return; }
         if (this.creatingTab) return;
@@ -389,14 +411,22 @@ export class BrowserController {
           if (generation !== this.generation || !this.context || page.isClosed() || this.pages.has(page)) return;
           if ((opener && this.pages.has(opener)) || duringTabAction) this.#register(page, false);
         }).catch(() => {});
-      });
-      this.context.on('close', () => { this.contextClosed = true; });
-      this.browser?.on('disconnected', () => { this.interrupted ??= 'BROWSER_DISCONNECTED'; for (const tab of this.tabs.values()) this.#invalidate(tab); });
+      };
+      const onContextClose = () => { this.contextClosed = true; };
+      const onBrowserDisconnected = () => { this.interrupted ??= 'BROWSER_DISCONNECTED'; for (const tab of this.tabs.values()) this.#invalidate(tab); };
+      boundContext.on('page', onPage);
+      boundContext.on('close', onContextClose);
+      boundBrowser?.on('disconnected', onBrowserDisconnected);
+      this.sessionCleanupListeners = () => {
+        (boundContext.off ?? boundContext.removeListener)?.call(boundContext, 'page', onPage);
+        (boundContext.off ?? boundContext.removeListener)?.call(boundContext, 'close', onContextClose);
+        if (boundBrowser) (boundBrowser.off ?? boundBrowser.removeListener)?.call(boundBrowser, 'disconnected', onBrowserDisconnected);
+      };
       this.sessionId = 'browser-' + randomUUID();
-      return this.#summary();
+      return { ...this.#summary(), reused_connection: reusedAttached };
     } catch (error) {
       if (persistentCtx) await persistentCtx.close().catch(() => {});
-      if (launched) await launched.close().catch(() => {});
+      if (launched && launched !== this.cachedAttachedBrowser) await launched.close().catch(() => {});
       this.browser = null; this.context = null; this.scoped = false; this.sessionId = null; this.persistentProfile = null; this.starterPage = null; this.attached = false;
       throw error;
     }
@@ -1580,13 +1610,18 @@ export class BrowserController {
     for (const wake of [...this.stopWaiters]) wake();
     return this.#dispose(false);
   }
-  async #dispose(endScope) {
+  async #dispose(endScope, { shutdown = false } = {}) {
     await this.endWorkflowActivity();
-    if (this.closing) { await this.closing; if (endScope) { this.tabs.clear(); this.pages = new WeakMap(); this.scoped = false; this.sessionId = null; this.interrupted = null; this.persistentProfile = null; this.starterPage = null; this.handoff = null; } return; }
+    if (this.closing) { await this.closing; if (endScope) { this.tabs.clear(); this.pages = new WeakMap(); this.scoped = false; this.sessionId = null; this.interrupted = null; this.persistentProfile = null; this.starterPage = null; this.handoff = null; this.presentedTabId = null; } return; }
     const browser = this.browser, context = this.context, isPersistent = !!this.persistentProfile, isAttached = this.attached;
     const pages = [...this.tabs.values()].map(tab => tab.page).filter(page => !page.isClosed());
-    this.browser = null; this.context = null; this.starterPage = null; this.contextClosed = true;
-    for (const entry of this.tabs.values()) this.#invalidate(entry);
+    this.sessionCleanupListeners?.(); this.sessionCleanupListeners = null;
+    this.browser = null; this.context = null; this.starterPage = null; this.contextClosed = true; this.presentedTabId = null;
+    for (const entry of this.tabs.values()) {
+      this.#invalidate(entry);
+      const cdp = entry.visCdp; entry.visCdp = null;
+      if (cdp) void cdp.detach().catch(() => {});
+    }
     const closePages = pages.length > 0 ? Promise.allSettled(pages.map(page => page.close({ runBeforeUnload: false }))) : Promise.resolve();
     this.pagesClosing = closePages;
     this.closing = (async () => {
@@ -1595,13 +1630,21 @@ export class BrowserController {
         await closePages;
         if (isAttached) {
           if (pages.some(page => !page.isClosed())) { this.browser = browser; this.context = context; fail('BROWSER_CLOSE_UNCONFIRMED', 'An agent work tab did not close. Personal Chrome was left open; the session remains scoped.'); }
+          if (!shutdown) {
+            return;
+          }
         }
         try { await target.close(); }
         catch { if (browser?.isConnected()) { this.browser = browser; this.context = context; fail('BROWSER_CLOSE_UNCONFIRMED', 'Owned browser closure was not confirmed. The browser scope remains locked.'); } }
         if (browser?.isConnected()) { this.browser = browser; this.context = context; fail('BROWSER_CLOSE_UNCONFIRMED', 'Owned browser is still connected; scope was not released.'); }
       }
+      if (shutdown && this.cachedAttachedBrowser) {
+        const pooled = this.cachedAttachedBrowser;
+        this.cachedAttachedBrowser = null; this.cachedAttachedEndpoint = null;
+        await pooled.close().catch(() => {});
+      }
     })();
-    try { await this.closing; } finally { this.closing = null; this.pagesClosing = null; if (endScope && !this.browser?.isConnected()) { this.tabs.clear(); this.pages = new WeakMap(); this.scoped = false; this.sessionId = null; this.interrupted = null; this.persistentProfile = null; this.handoff = null; } }
+    try { await this.closing; } finally { this.closing = null; this.pagesClosing = null; if (endScope && !this.browser) { this.tabs.clear(); this.pages = new WeakMap(); this.scoped = false; this.sessionId = null; this.interrupted = null; this.persistentProfile = null; this.starterPage = null; this.handoff = null; this.presentedTabId = null; } }
   }
-  async close() { this.generation++; await this.#dispose(true); if (!this.bridge.closed) await this.bridge.request('system', { operation: 'control_end' }).catch(() => {}); }
+  async close({ shutdown = false } = {}) { this.generation++; await this.#dispose(true, { shutdown }); if (!this.bridge.closed) await this.bridge.request('system', { operation: 'control_end' }).catch(() => {}); }
 }

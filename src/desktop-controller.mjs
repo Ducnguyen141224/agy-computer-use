@@ -176,5 +176,5 @@ export class DesktopController {
       }
     }
   }
-  close() { this.closed = true; for (const runtime of this.runtimes.values()) runtime.close(); this.runtimes.clear(); return Promise.resolve(this.browser.close()).catch(() => {}).finally(() => this.bridge.close()); }
+  close() { this.closed = true; for (const runtime of this.runtimes.values()) runtime.close(); this.runtimes.clear(); return Promise.resolve(this.browser.close({ shutdown: true })).catch(() => {}).finally(() => this.bridge.close()); }
 }

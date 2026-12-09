@@ -46,7 +46,10 @@ export class NativeBridge extends EventEmitter {
 
   #start() {
     if (this.child) return;
-    const child = spawn(this.command, [...this.args, ...(this.userStopped ? ['--control-paused'] : [])], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const isScript = /\.[cm]?js$/i.test(this.command);
+    const cmd = isScript ? process.execPath : this.command;
+    const cmdArgs = [...(isScript ? [this.command] : []), ...this.args, ...(this.userStopped ? ['--control-paused'] : [])];
+    const child = spawn(cmd, cmdArgs, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     this.generation++;
     this.child = child;
     let buffer = '';

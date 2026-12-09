@@ -6,6 +6,12 @@ import { NativeBridge } from './native-bridge.mjs';
 import { tools, instructions, toolResult } from './tools.mjs';
 import { DesktopController } from './desktop-controller.mjs';
 import { guides } from './guides.mjs';
+import { ensureExtensionHub, ensureNativeMessagingHostRegistered } from './extension-hub.mjs';
+
+if (!process.env.AGY_DESKTOP_TEST_SCOPE) {
+  ensureNativeMessagingHostRegistered();
+  void ensureExtensionHub().catch(() => {});
+}
 
 const bridge = new NativeBridge();
 const controller = new DesktopController(bridge);

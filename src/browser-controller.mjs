@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createConnection } from 'node:net';
@@ -5,6 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { annotatePng, fitPng } from './som-png.mjs';
+import {
+  AGY_EXTENSION_DIR,
+  AGY_EXTENSION_ORIGIN,
+  ExtensionHubClient,
+  findChromeProfilesWithExtension,
+  isExtensionInstalledInChromeProfile
+} from './extension-hub.mjs';
 
 export class BrowserError extends Error {
   constructor(code, message, details) { super(message); this.code = code; this.details = details; }
@@ -102,9 +110,11 @@ export class BrowserController {
     this.mutatingTabCount = 0; this.lastTabActionAt = 0; this.creatingTab = false;
     this.presentedTabId = null;
     this.cachedAttachedBrowser = null; this.cachedAttachedEndpoint = null;
+    this.extensionBacked = false; this.cachedExtensionBacked = false;
+    this.hubClient = null; this.hubSessionToken = null;
     this.sessionCleanupListeners = null;
     this.stopWaiters = new Set();
-    this.userCandidates = new Map(); this.pageCandidateIds = new WeakMap(); this.candidateSeq = 0;
+    this.userCandidates = new Map(); this.pageCandidateIds = new WeakMap(); this.extTabCandidateIds = new Map(); this.candidateSeq = 0;
   }
   get active() { return (this.browser ? this.browser.isConnected() : !this.contextClosed) && !!this.context; }
   #profilesRoot() { return join(process.env.LOCALAPPDATA ?? tmpdir(), 'agy-computer-use', 'profiles'); }
@@ -129,7 +139,10 @@ export class BrowserController {
       session_id: this.sessionId, active: this.active, scoped: this.scoped, browser: this.channel, connection: this.connectionMode,
       headless: this.headless, profile: this.persistentProfile ?? null, persistent_profile: !!this.persistentProfile, handoff: this.handoff,
       tab_count: [...this.tabs.values()].filter(tab => !tab.page.isClosed()).length, stop_reason: this.interrupted,
-      transport: this.attached ? 'Chrome user-approved CDP; existing login' : this.persistentProfile ? 'Playwright pipe; isolated agent work profile' : 'Playwright pipe; owned temporary browser profile',
+      transport: this.attached
+        ? (this.extensionBacked ? 'AGY Chrome Extension bridge; existing login (Antigravity tab group)' : 'Chrome user-approved CDP; existing login')
+        : this.persistentProfile ? 'Playwright pipe; isolated agent work profile' : 'Playwright pipe; owned temporary browser profile',
+      ...(this.attached ? { extension_bridge: this.extensionBacked, ...(this.extensionBacked ? { tab_group: 'Antigravity' } : {}) } : {}),
       personal_profile_attached: this.attached && this.active, existing_personal_tabs_exposed: [...this.tabs.values()].some(tab => tab.claimedUserTab && !tab.page.isClosed()), desktop_fallback: false, memory_only_content: true
     };
   }
@@ -223,6 +236,26 @@ export class BrowserController {
       if (name === 'browser_tabs' && args.operation === 'list_user_tabs') {
         this.#connected();
         if (!this.attached) return { ok: true, data: { ...this.#summary(), user_tabs: [] } };
+        if (this.extensionBacked && this.hubClient && this.hubSessionToken) {
+          const reply = await this.hubClient.listUserTabs(this.hubSessionToken);
+          if (!reply?.ok) fail(reply?.error?.code ?? 'BROWSER_ERROR', reply?.error?.message ?? 'Failed to list open Chrome tabs via extension.');
+          const userTabs = [];
+          for (const t of (reply.tabs ?? []).slice(0, 60)) {
+            let cleanUrl;
+            try { cleanUrl = browserUrl(t.url); } catch { continue; }
+            if (cleanUrl === 'about:blank') continue;
+            let cid = this.extTabCandidateIds.get(t.tabId);
+            if (!cid) { cid = 'utab-' + (++this.candidateSeq); this.extTabCandidateIds.set(t.tabId, cid); }
+            this.userCandidates.set(cid, { kind: 'extension_tab', chromeTabId: t.tabId });
+            userTabs.push({
+              candidate_id: cid,
+              url: bounded(cleanUrl, 4000),
+              title: bounded(String(t.title ?? ''), 300),
+              ...(t.groupTitle ? { tab_group: bounded(String(t.groupTitle), 80) } : {})
+            });
+          }
+          return { ok: true, data: { ...this.#summary(), user_tabs: userTabs } };
+        }
         const userTabs = [];
         for (const page of (this.context?.pages?.() ?? []).slice(0, 60)) {
           if (page.isClosed() || this.pages.has(page)) continue;
@@ -363,36 +396,91 @@ export class BrowserController {
       let selectedChromeAccount = null;
       if (this.attached) {
         selectedChromeAccount = await this.#ensureRunningChrome(args);
+        this.extensionBacked = false;
+        const isTestScope = /^[0-9a-f]{32}$/i.test(process.env.AGY_DESKTOP_TEST_SCOPE ?? '');
+        const hasExtTestHub = isTestScope && !!process.env.AGY_EXTENSION_HUB_TEST_URL && !!process.env.AGY_EXTENSION_HUB_TEST_TOKEN;
+        const canUseExtensionHub = hasExtTestHub || (!isTestScope && Number.isInteger(this.bridge.child?.pid));
+
         let endpoint = BrowserController.#resolveChromeActiveWsUrl() ?? 'chrome';
         // Fixture-only selector. Production never accepts arbitrary CDP endpoints/profile paths from MCP.
-        if (process.env.AGY_CHROME_CDP_TEST_ENDPOINT && /^[0-9a-f]{32}$/i.test(process.env.AGY_DESKTOP_TEST_SCOPE ?? '')) {
+        if (process.env.AGY_CHROME_CDP_TEST_ENDPOINT && isTestScope) {
           const url = new URL(process.env.AGY_CHROME_CDP_TEST_ENDPOINT);
           if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.username || url.password) fail('INVALID_ARGUMENT', 'Test CDP endpoint must be loopback HTTP.');
           endpoint = url.href;
         }
-        if (this.cachedAttachedBrowser?.isConnected() && this.cachedAttachedEndpoint === endpoint && this.cachedAttachedBrowser.contexts()[0]) {
+
+        const wantEmail = String(selectedChromeAccount?.email ?? '').trim().toLowerCase();
+        const extPoolKey = `agy-extension:${wantEmail || 'default'}`;
+
+        if (canUseExtensionHub && this.cachedExtensionBacked && this.cachedAttachedBrowser?.isConnected() && this.cachedAttachedEndpoint === extPoolKey && this.cachedAttachedBrowser.contexts()[0]) {
           launched = this.cachedAttachedBrowser;
+          this.extensionBacked = true;
           reusedAttached = true;
         } else {
-          if (this.cachedAttachedBrowser) {
-            const stale = this.cachedAttachedBrowser;
-            this.cachedAttachedBrowser = null; this.cachedAttachedEndpoint = null;
-            await stale.close().catch(() => {});
+          let extConn = null;
+          if (canUseExtensionHub) {
+            extConn = await this.#tryConnectExtensionBridge(selectedChromeAccount, hasExtTestHub);
           }
-          try {
-            launched = await chromium.connectOverCDP(endpoint, { noDefaults: true, timeout: 35000 });
-          } catch {
-            fail('CHROME_CONNECTION_REQUIRED', 'Open chrome://inspect/#remote-debugging in your running Chrome, enable remote debugging and approve Chrome\'s connection prompt. No separate browser/profile was opened.', { settings_url: 'chrome://inspect/#remote-debugging', fallback_opened: false });
-          }
-          if (generation !== this.generation) { await launched.close(); fail('CANCELLED', 'Chrome connection was cancelled.'); }
-          this.cachedAttachedBrowser = launched;
-          this.cachedAttachedEndpoint = endpoint;
-          launched.on('disconnected', () => {
-            if (this.cachedAttachedBrowser === launched) {
-              this.cachedAttachedBrowser = null;
-              this.cachedAttachedEndpoint = null;
+          if (extConn) {
+            if (this.cachedAttachedBrowser) {
+              const stale = this.cachedAttachedBrowser;
+              this.cachedAttachedBrowser = null; this.cachedAttachedEndpoint = null; this.cachedExtensionBacked = false;
+              await stale.close().catch(() => {});
             }
-          });
+            launched = await chromium.connectOverCDP(extConn.cdpWsUrl, { noDefaults: true, timeout: 15000 });
+            if (generation !== this.generation) { await launched.close(); fail('CANCELLED', 'Chrome extension connection was cancelled.'); }
+            this.hubClient = extConn.client;
+            this.hubSessionToken = extConn.sessionToken;
+            this.extensionBacked = true;
+            this.cachedExtensionBacked = true;
+            this.cachedAttachedBrowser = launched;
+            this.cachedAttachedEndpoint = extPoolKey;
+            launched.on('disconnected', () => {
+              if (this.cachedAttachedBrowser === launched) {
+                this.cachedAttachedBrowser = null;
+                this.cachedAttachedEndpoint = null;
+                this.cachedExtensionBacked = false;
+                this.hubSessionToken = null;
+              }
+            });
+          } else if (!this.cachedExtensionBacked && this.cachedAttachedBrowser?.isConnected() && this.cachedAttachedEndpoint === endpoint && this.cachedAttachedBrowser.contexts()[0]) {
+            launched = this.cachedAttachedBrowser;
+            reusedAttached = true;
+          } else {
+            if (this.cachedAttachedBrowser) {
+              const stale = this.cachedAttachedBrowser;
+              this.cachedAttachedBrowser = null; this.cachedAttachedEndpoint = null; this.cachedExtensionBacked = false;
+              await stale.close().catch(() => {});
+            }
+            if (!isTestScope && Number.isInteger(this.bridge.child?.pid) && endpoint.startsWith('ws://')) {
+              const winRes = await this.bridge.request('windows', { query: 'chrome', limit: 12 }).catch(() => null);
+              const { tabWins } = BrowserController.#classifyChromeWindows(winRes);
+              if (tabWins[0]?.id) {
+                await this.bridge.request('system', { operation: 'focus_window', window_id: tabWins[0].id }).catch(() => {});
+                await this.bridge.request('system', { operation: 'control_end' }).catch(() => {});
+              }
+            }
+            try {
+              launched = await chromium.connectOverCDP(endpoint, { noDefaults: true, timeout: 35000 });
+            } catch {
+              fail('CHROME_CONNECTION_REQUIRED', `Load the AGY Computer Use extension once at chrome://extensions (Developer mode -> Load unpacked -> ${AGY_EXTENSION_DIR}) for permanent zero-prompt access, or enable chrome://inspect/#remote-debugging and approve Chrome's connection prompt. No separate browser/profile was opened.`, {
+                extension_dir: AGY_EXTENSION_DIR,
+                extensions_url: 'chrome://extensions',
+                settings_url: 'chrome://inspect/#remote-debugging',
+                fallback_opened: false
+              });
+            }
+            if (generation !== this.generation) { await launched.close(); fail('CANCELLED', 'Chrome connection was cancelled.'); }
+            this.cachedAttachedBrowser = launched;
+            this.cachedAttachedEndpoint = endpoint;
+            this.cachedExtensionBacked = false;
+            launched.on('disconnected', () => {
+              if (this.cachedAttachedBrowser === launched) {
+                this.cachedAttachedBrowser = null;
+                this.cachedAttachedEndpoint = null;
+              }
+            });
+          }
         }
         const contexts = launched.contexts();
         this.browser = launched;
@@ -535,7 +623,45 @@ export class BrowserController {
       if (!this.attached) fail('INVALID_ARGUMENT', 'claim_tab applies only when attached to existing Chrome.');
       if ([...this.tabs.values()].filter(tab => !tab.page.isClosed()).length >= 16) fail('TAB_LIMIT', 'Close an owned tab before claiming another.');
       const candidate = this.userCandidates.get(args.candidate_id);
-      if (!candidate || candidate.isClosed()) fail('CLAIM_MISMATCH', 'Candidate user tab is missing or closed. Call list_user_tabs again.');
+      if (candidate && candidate.kind === 'extension_tab') {
+        if (!this.extensionBacked || !this.hubClient || !this.hubSessionToken) fail('BROWSER_DISCONNECTED', 'Extension bridge session is not active.');
+        const expectedUrl = browserUrl(args.expected_url);
+        for (const existingTab of this.tabs.values()) {
+          if (!existingTab.page.isClosed() && existingTab.extensionTabId === candidate.chromeTabId) {
+            fail('TAB_ALREADY_CLAIMED', 'This tab is already registered in the current browser session.');
+          }
+        }
+        const knownPages = new Set(this.context.pages());
+        let claimedPage = null;
+        this.creatingTab = true;
+        try {
+          const claimRes = await this.hubClient.claimUserTab(this.hubSessionToken, {
+            tabId: candidate.chromeTabId,
+            expectedUrl,
+            expectedTitle: args.expected_title
+          });
+          if (!claimRes?.ok) {
+            fail(claimRes?.error?.code ?? 'CLAIM_MISMATCH', claimRes?.error?.message ?? 'User tab URL or title changed before claim. Verify with list_user_tabs; fail-closed without claiming.', claimRes?.error?.details);
+          }
+          await dispatched(DEFAULT_BANNER_CAPTION);
+          const waitDeadline = Date.now() + Math.min(timeout, 3500);
+          while (Date.now() < waitDeadline) {
+            const found = this.context.pages().find(p => !p.isClosed() && !knownPages.has(p) && !this.pages.has(p));
+            if (found) { claimedPage = found; break; }
+            await sleep(20);
+          }
+        } finally {
+          this.creatingTab = false;
+        }
+        if (!claimedPage) fail('CLAIM_MISMATCH', 'Extension attached the candidate user tab, but Playwright page initialization timed out.');
+        const claimed = this.#register(claimedPage, true);
+        if (!claimed) fail('TAB_LIMIT', 'Owned-tab limit was reached.');
+        claimed.claimedUserTab = true;
+        claimed.keepOpen = true;
+        claimed.extensionTabId = candidate.chromeTabId;
+        return { ...await this.#tabInfo(claimed), verification: 'passed', delivery: 'sent' };
+      }
+      if (!candidate || typeof candidate.isClosed !== 'function' || candidate.isClosed()) fail('CLAIM_MISMATCH', 'Candidate user tab is missing or closed. Call list_user_tabs again.');
       if (this.pages.has(candidate)) fail('TAB_ALREADY_CLAIMED', 'This tab is already registered in the current browser session.');
       const expectedUrl = browserUrl(args.expected_url);
       let liveUrl;
@@ -789,7 +915,8 @@ export class BrowserController {
   }
   static #readChromeLocalProfiles() {
     if (!process.env.LOCALAPPDATA) return { profiles: [], showPickerOnStartup: null };
-    const localStatePath = join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'User Data', 'Local State');
+    const userDataDir = join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'User Data');
+    const localStatePath = join(userDataDir, 'Local State');
     try {
       if (!existsSync(localStatePath)) return { profiles: [], showPickerOnStartup: null };
       const parsed = JSON.parse(readFileSync(localStatePath, 'utf8'));
@@ -813,7 +940,8 @@ export class BrowserController {
           email,
           label,
           is_last_used: dir === lastUsed,
-          was_active: activeSet.has(dir)
+          was_active: activeSet.has(dir),
+          extension_installed: isExtensionInstalledInChromeProfile(join(userDataDir, dir))
         });
       }
       list.sort((a, b) => {
@@ -887,6 +1015,45 @@ export class BrowserController {
       else if (/^(Google Chrome|Ai đang dùng Chrome|Who's using Chrome)/i.test(title)) pickerWins.push(w);
     }
     return { all, tabWins, pickerWins };
+  }
+  async #tryConnectExtensionBridge(selectedChromeAccount, hasExtTestHub = false) {
+    try {
+      const client = hasExtTestHub
+        ? await ExtensionHubClient.connect({
+            httpUrl: process.env.AGY_EXTENSION_HUB_TEST_URL,
+            clientToken: process.env.AGY_EXTENSION_HUB_TEST_TOKEN,
+            extWsUrl: process.env.AGY_EXTENSION_HUB_TEST_WS_URL ?? '',
+            extToken: process.env.AGY_EXTENSION_HUB_TEST_EXT_TOKEN ?? ''
+          })
+        : await ExtensionHubClient.connect();
+      const email = String(selectedChromeAccount?.email ?? '').trim().toLowerCase();
+      const testPeerId = hasExtTestHub ? String(process.env.AGY_EXTENSION_HUB_TEST_PEER_ID ?? '').trim() : '';
+      let sess = await client.createCdpSession({ email, peerId: testPeerId, waitMs: hasExtTestHub ? 4000 : 0 });
+      if (!sess?.ok && !hasExtTestHub) {
+        const installedDirs = findChromeProfilesWithExtension();
+        const targetDir = selectedChromeAccount?.dir
+          ? (installedDirs.includes(selectedChromeAccount.dir) ? selectedChromeAccount.dir : null)
+          : (installedDirs[0] ?? null);
+        if (targetDir) {
+          const chromeExe = BrowserController.#findChromeExecutable();
+          if (chromeExe) {
+            const wakeUrl = `${AGY_EXTENSION_ORIGIN}/wakeup.html`;
+            const wake = spawn(chromeExe, [`--profile-directory=${targetDir}`, '--open-in-background', wakeUrl], {
+              detached: true,
+              windowsHide: true,
+              stdio: 'ignore'
+            });
+            wake.on('error', () => {});
+            wake.unref();
+          }
+          sess = await client.createCdpSession({ email, waitMs: 4500 });
+        }
+      }
+      if (sess?.ok && sess.cdpWsUrl && sess.sessionToken) {
+        return { client, sessionToken: sess.sessionToken, cdpWsUrl: sess.cdpWsUrl };
+      }
+    } catch {}
+    return null;
   }
   async #ensureRunningChrome(args) {
     if (!Number.isInteger(this.bridge.child?.pid) || process.env.AGY_DESKTOP_TEST_SCOPE) return null;
@@ -2047,7 +2214,7 @@ export class BrowserController {
     await this.endWorkflowActivity();
     this.userCandidates.clear();
     if (this.closing) { await this.closing; if (endScope) { this.tabs.clear(); this.pages = new WeakMap(); this.scoped = false; this.sessionId = null; this.interrupted = null; this.persistentProfile = null; this.starterPage = null; this.handoff = null; this.presentedTabId = null; } return; }
-    const browser = this.browser, context = this.context, isPersistent = !!this.persistentProfile, isAttached = this.attached;
+    const browser = this.browser, context = this.context, isPersistent = !!this.persistentProfile, isAttached = this.attached, isExtBacked = this.extensionBacked;
     const preserveDeliverable = isAttached && endScope && !shutdown;
     const pages = [...this.tabs.values()]
       .filter(tab => !tab.page.isClosed() && !tab.claimedUserTab && !(preserveDeliverable && tab.keepOpen))
@@ -2068,10 +2235,13 @@ export class BrowserController {
         if (isAttached) {
           if (pages.some(page => !page.isClosed())) { this.browser = browser; this.context = context; fail('BROWSER_CLOSE_UNCONFIRMED', 'An agent work tab did not close. Personal Chrome was left open; the session remains scoped.'); }
           if (!shutdown) {
+            if (isExtBacked && this.hubClient && this.hubSessionToken) {
+              await this.hubClient.releasePreservedTabs(this.hubSessionToken).catch(() => {});
+            }
             return;
           }
           if (this.cachedAttachedBrowser === target) {
-            this.cachedAttachedBrowser = null; this.cachedAttachedEndpoint = null;
+            this.cachedAttachedBrowser = null; this.cachedAttachedEndpoint = null; this.cachedExtensionBacked = false;
           }
         }
         try { await target.close(); }
@@ -2080,7 +2250,7 @@ export class BrowserController {
       }
       if (shutdown && this.cachedAttachedBrowser) {
         const pooled = this.cachedAttachedBrowser;
-        this.cachedAttachedBrowser = null; this.cachedAttachedEndpoint = null;
+        this.cachedAttachedBrowser = null; this.cachedAttachedEndpoint = null; this.cachedExtensionBacked = false;
         await pooled.close().catch(() => {});
       }
     })();

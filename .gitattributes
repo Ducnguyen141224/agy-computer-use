@@ -1,0 +1,7 @@
+# Third-party vendored QuickJS-NG C11 engine sources
+crates/agy-quickjs/csrc/quickjs/* linguist-vendored
+crates/agy-quickjs/csrc/quickjs/** linguist-vendored
+
+# Golden JSON parity test fixtures
+tests-parity/fixtures/* linguist-generated
+tests-parity/fixtures/** linguist-generated

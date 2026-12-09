@@ -266,8 +266,11 @@ impl WorkflowBackend for LiveCrossCrateWorkflowBackend {
     }
 }
 
+static GUI_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 #[test]
 fn wincore_vision_incremental_cursor_config_merges_prior_profile() {
+    let _gui_guard = GUI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     std::env::set_var("AGY_DESKTOP_TEST_SCOPE", "f1e2d3c4b5a697887766554433221100");
     let vision = Arc::new(VisionEngine::new());
     vision.clear_user_stopped();
@@ -396,6 +399,7 @@ fn wincore_vision_som_click_mark_clicks_actual_control_not_origin() {
         }
     }
 
+    let _gui_guard = GUI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     std::env::set_var("AGY_DESKTOP_TEST_SCOPE", "f1e2d3c4b5a697887766554433221100");
     let vision = Arc::new(VisionEngine::new());
     vision.clear_user_stopped();
@@ -501,6 +505,7 @@ fn wincore_vision_som_click_mark_clicks_actual_control_not_origin() {
 
 #[test]
 fn wincore_vision_hybrid_capture_and_word_subspan_ocr_parity() {
+    let _gui_guard = GUI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     std::env::set_var("AGY_DESKTOP_TEST_SCOPE", "f1e2d3c4b5a697887766554433221100");
     let vision = Arc::new(VisionEngine::new());
     vision.clear_user_stopped();
@@ -616,6 +621,7 @@ fn wincore_vision_hybrid_capture_and_word_subspan_ocr_parity() {
 
 #[tokio::test]
 async fn browser_wincore_vision_quickjs_full_pipeline_parity() {
+    let _gui_guard = GUI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if find_chrome_executable().is_none() && find_edge_executable().is_none() {
         return;
     }

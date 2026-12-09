@@ -19,6 +19,7 @@
     "test:regression": "node scripts/regression.mjs",
     "test:browser": "node scripts/browser-smoke.mjs",
     "test:browser:existing": "node scripts/existing-chrome-smoke.mjs",
+    "test:browser:extension": "node scripts/extension-smoke.mjs",
     "test:activity": "node scripts/activity-smoke.mjs",
     "test:browser:escape": "node scripts/browser-escape-smoke.mjs",
     "test:browser:lifecycle": "node scripts/browser-lifecycle-smoke.mjs",

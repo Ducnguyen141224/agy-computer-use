@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="205" height="20" role="img" aria-label="QuickJS-NG: 32 MiB sandbox">
+  <title>QuickJS-NG: 32 MiB sandbox</title>
+  <g shape-rendering="crispEdges">
+    <rect width="84" height="20" fill="#555"/>
+    <rect x="84" width="121" height="20" fill="#7A5C00"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="110">
+    <text x="420" y="140" transform="scale(.1)">QuickJS-NG</text>
+    <text x="1445" y="140" transform="scale(.1)" font-weight="bold">32 MiB sandbox</text>
+  </g>
+</svg>

@@ -1,0 +1,123 @@
+{
+  "fit_png": {
+    "source_width": 2000,
+    "source_height": 1000,
+    "fitted_width": 1600,
+    "fitted_height": 800,
+    "marker_pixel_800_400": [
+      10,
+      20,
+      30,
+      255
+    ],
+    "background_pixel_0_0": [
+      255,
+      255,
+      255,
+      255
+    ]
+  },
+  "annotate_png": {
+    "width": 160,
+    "height": 100,
+    "marks_input": [
+      {
+        "mark": 1,
+        "bounds": {
+          "x": 30,
+          "y": 40,
+          "width": 60,
+          "height": 24
+        }
+      },
+      {
+        "mark": 12,
+        "bounds": {
+          "x": 30,
+          "y": 40,
+          "width": 80,
+          "height": 24
+        }
+      }
+    ],
+    "sampled_pixels": {
+      "outline_top_left_30_40_azure": {
+        "x": 30,
+        "y": 40,
+        "rgba": [
+          49,
+          168,
+          255,
+          255
+        ],
+        "hex": "#31A8FF"
+      },
+      "outline_inner_31_41_azure": {
+        "x": 31,
+        "y": 41,
+        "rgba": [
+          49,
+          168,
+          255,
+          255
+        ],
+        "hex": "#31A8FF"
+      },
+      "interior_unmodified_35_45_white": {
+        "x": 35,
+        "y": 45,
+        "rgba": [
+          255,
+          255,
+          255,
+          255
+        ],
+        "hex": "#FFFFFF"
+      },
+      "badge1_rim_30_21_light": {
+        "x": 30,
+        "y": 21,
+        "rgba": [
+          247,
+          252,
+          255,
+          255
+        ],
+        "hex": "#F7FCFF"
+      },
+      "badge1_fill_33_24_deep_blue": {
+        "x": 33,
+        "y": 24,
+        "rgba": [
+          8,
+          92,
+          167,
+          255
+        ],
+        "hex": "#085CA7"
+      },
+      "badge1_digit1_38_23_white": {
+        "x": 38,
+        "y": 23,
+        "rgba": [
+          255,
+          255,
+          255,
+          255
+        ],
+        "hex": "#FFFFFF"
+      },
+      "nudged_badge12_fill_52_24_deep_blue": {
+        "x": 52,
+        "y": 24,
+        "rgba": [
+          255,
+          255,
+          255,
+          255
+        ],
+        "hex": "#085CA7"
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="185" height="20" role="img" aria-label="Pure Rust: 2021 edition">
+  <title>Pure Rust: 2021 edition</title>
+  <g shape-rendering="crispEdges">
+    <rect width="78" height="20" fill="#555"/>
+    <rect x="78" width="107" height="20" fill="#B7410E"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="110">
+    <text x="390" y="140" transform="scale(.1)">Pure Rust</text>
+    <text x="1315" y="140" transform="scale(.1)" font-weight="bold">2021 edition</text>
+  </g>
+</svg>

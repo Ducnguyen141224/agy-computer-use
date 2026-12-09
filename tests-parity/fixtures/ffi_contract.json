@@ -1,0 +1,41 @@
+{
+  "header": "ffi/agy_desktop.h",
+  "dll_name": "agy_desktop.dll",
+  "calling_convention": "cdecl",
+  "constants": {
+    "AGY_ABI_VERSION": 1,
+    "AGY_OK": 0,
+    "AGY_INVALID_ARGUMENT": 1,
+    "AGY_OUT_OF_MEMORY": 2,
+    "AGY_CONNECT_FAILED": 3,
+    "AGY_IO_UNKNOWN": 4,
+    "AGY_RESPONSE_TOO_LARGE": 5
+  },
+  "exported_symbols": [
+    {
+      "name": "agy_init",
+      "signature": "int agy_init(unsigned int abi_version)"
+    },
+    {
+      "name": "agy_client_create",
+      "signature": "int agy_client_create(const wchar_t *helper_exe, const wchar_t *pipe_name, agy_client **result)"
+    },
+    {
+      "name": "agy_call",
+      "signature": "int agy_call(agy_client *client, const char *method, const char *params_json, char **response)"
+    },
+    {
+      "name": "agy_free",
+      "signature": "void agy_free(char *response)"
+    },
+    {
+      "name": "agy_client_destroy",
+      "signature": "void agy_client_destroy(agy_client *client)"
+    }
+  ],
+  "validation_invariants": {
+    "agy_init": "Returns AGY_INVALID_ARGUMENT (1) if abi_version != 1; sets global initialized latch and returns AGY_OK (0) when abi_version == 1.",
+    "agy_client_create": "Requires prior agy_init(1); rejects NULL helper/pipe/result, helper > 30000 chars or containing quote or non-absolute path (must start with X:\\ or \\\\), pipe_name empty or > 120 chars or containing chars outside [A-Za-z0-9-].",
+    "agy_call": "Rejects NULL client/method/params/response, method empty or > 32 chars or chars outside [a-z_], params_json > 120000 bytes or invalid JSON or non-object root or depth > 40; compacts whitespace outside strings; spawns `\"<helper>\" --daemon --pipe <pipe_name>` on ERROR_FILE_NOT_FOUND; verifies Named Pipe server PID runs under the exact same Windows user SID; serializes concurrent calls per client lock; caps response at 48 MiB."
+  }
+}

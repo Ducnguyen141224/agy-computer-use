@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="176" height="20" role="img" aria-label="windows-rs: UIA3 + WGC">
+  <title>windows-rs: UIA3 + WGC</title>
+  <g shape-rendering="crispEdges">
+    <rect width="84" height="20" fill="#555"/>
+    <rect x="84" width="92" height="20" fill="#0067B8"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="110">
+    <text x="420" y="140" transform="scale(.1)">windows-rs</text>
+    <text x="1300" y="140" transform="scale(.1)" font-weight="bold">UIA3 + WGC</text>
+  </g>
+</svg>

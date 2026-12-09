@@ -1,11 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="154" height="20" role="img" aria-label="Chrome CDP: QuickJS">
-  <title>Chrome CDP: QuickJS</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="20" role="img" aria-label="Direct CDP: Antigravity Tab Group">
+  <title>Direct CDP: Antigravity Tab Group</title>
   <g shape-rendering="crispEdges">
     <rect width="84" height="20" fill="#555"/>
-    <rect x="84" width="70" height="20" fill="#0B6BCB"/>
+    <rect x="84" width="172" height="20" fill="#0B6BCB"/>
   </g>
   <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="110">
-    <text x="420" y="140" transform="scale(.1)">Chrome CDP</text>
-    <text x="1190" y="140" transform="scale(.1)" font-weight="bold">QuickJS</text>
+    <text x="420" y="140" transform="scale(.1)">Direct CDP</text>
+    <text x="1700" y="140" transform="scale(.1)" font-weight="bold">Antigravity Tab Group</text>
   </g>
 </svg>

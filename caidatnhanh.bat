@@ -1,8 +1,8 @@
 @echo off
 chcp 65001 >nul
-title Cai dat nhanh AGY Computer Use v1.2.0
+title Cai dat nhanh AGY Computer Use v1.3.0
 echo ===============================================================
-echo   AGY Computer Use v1.2.0 - Cai dat tu dong cho Antigravity
+echo   AGY Computer Use v1.3.0 - Cai dat tu dong cho Antigravity
 echo ===============================================================
 echo.
 
@@ -15,7 +15,7 @@ if %ERRORLEVEL% neq 0 (
 )
 
 echo.
-echo [HOAN TAT] Da cai xong Plugin, Rules, Skill va MCP vao Antigravity!
+echo [HOAN TAT] Da cai xong Plugin, Extension Bridge, Rules, Skill va MCP vao Antigravity!
 echo Ban chi can bam "Refresh MCP servers" trong Antigravity la su dung duoc ngay.
 echo.
 pause

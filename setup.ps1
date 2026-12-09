@@ -70,12 +70,16 @@ try {
             if ($LASTEXITCODE -ge 8) { throw 'Failed to copy plugin bundle to Antigravity plugins directory.' }
         }
         Write-Host "Installed Antigravity plugin at $pluginDst."
-        $activePortFile = Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data\DevToolsActivePort'
-        if (Test-Path -LiteralPath $activePortFile) {
-            Write-Host 'Chrome remote debugging: READY (DevToolsActivePort detected).'
+        $extDir = Join-Path $projectRoot 'extension'
+        $extProbe = & $nodeCommand --input-type=module -e "import { ensureNativeMessagingHostRegistered, findChromeProfilesWithExtension, ensureExtensionHub } from './src/extension-hub.mjs'; ensureNativeMessagingHostRegistered({ force: true }); await ensureExtensionHub().catch(()=>{}); console.log(JSON.stringify(findChromeProfilesWithExtension()));"
+        $installedProfiles = @()
+        try { $installedProfiles = $extProbe | ConvertFrom-Json } catch {}
+        if ($installedProfiles.Count -gt 0) {
+            Write-Host ("AGY Chrome Extension: READY (installed in " + ($installedProfiles -join ', ') + "; zero-prompt Antigravity tab group active).")
         } else {
-            try { Set-Clipboard -Value 'chrome://inspect/#remote-debugging' } catch {}
-            Write-Host 'Copied "chrome://inspect/#remote-debugging" to Clipboard. Paste (Ctrl+V) in Chrome once and enable "Allow remote debugging for this browser instance".'
+            try { Set-Clipboard -Value $extDir } catch {}
+            Write-Host "Copied extension path '$extDir' to Clipboard."
+            Write-Host "Open chrome://extensions -> enable Developer mode -> click 'Load unpacked' -> press Ctrl+V to install once (never asks for browser permission again)."
         }
     }
 } finally { Pop-Location }

@@ -50,7 +50,7 @@
 | | Bạn có thể làm gì? |
 | --- | --- |
 | **Điều khiển Desktop mượt 180Hz &amp; UIA chạy ngầm** | Đọc cây giao diện phân cấp gọn (`format: "tree"`, tự gộp cả popup/dialog con) qua `CUIAutomation8`, hỗ trợ chạy ngầm `background: true` không cướp tiêu điểm, hoặc lái trực tiếp **chuột chính** với viền xanh `#31A8FF` + thanh trạng thái `Antigravity is using your computer · ESC to cancel` giữ sáng liền mạch suốt cả luồng. |
-| **Chrome đang dùng không chiếm chuột** | Mặc định nối thẳng vào **Google Chrome bạn đang mở** (bật sẵn CDP Focus Emulation cho tab nền, hỗ trợ `claim_tab` fail-closed và `mark_deliverable` giữ mở tab kết quả). Tắt hẳn viền màn hình, chỉ vẽ **con trỏ ảo 180Hz gói gọn bên trong đúng tab công việc** — tự biến mất ngay nếu bạn chuyển sang tab khác. |
+| **Chrome đang dùng không chiếm chuột** | Mặc định nối thẳng vào **Google Chrome bạn đang mở** qua **AGY Chrome Extension** không cần hỏi quyền (tự động gom mọi tab công việc vào Tab Group **`Antigravity`** gọn gàng, bật sẵn CDP Focus Emulation cho tab nền, hỗ trợ `claim_tab` fail-closed và `mark_deliverable` giữ mở tab kết quả). Tắt hẳn viền màn hình, chỉ vẽ **con trỏ ảo 180Hz gói gọn bên trong đúng tab công việc** — tự biến mất ngay nếu bạn chuyển sang tab khác. |
 | **Dán thông minh bảo toàn Clipboard &amp; Chọn chữ** | Hỗ trợ `paste` đa định dạng (`text` + `HTML Format`) tự động sao lưu và khôi phục nguyên trạng clipboard của bạn trên Desktop (hoặc dán ảo `ClipboardEvent` 0-clipboard trên Chrome), kèm `select_text` chọn chính xác cụm từ theo `prefix`/`suffix`. |
 | **Local Windows OCR `0` Token ảnh** | Tích hợp `Windows.Media.Ocr` ngay trong C# đọc chữ và tọa độ nút trực tiếp từ bộ đệm `Windows.Graphics.Capture` trong RAM (~`7–54 ms`) cho cửa sổ mù UIA (DirectX, giả lập Android, Java, RDP, thẻ `<canvas>`, PDF) mà không cần gửi ảnh lớn lên model. |
 | **Hybrid Set-of-Marks &amp; X-Ray** | Kết hợp đánh số phần tử UIA/DOM với nhãn chữ OCR (`annotate: true, include_ocr: true`) chống đè nhãn và tự lọc nút bị thanh sticky header che khuất (`occluded: true`). Khi bị hộp thoại modal chặn, tự trả về chi tiết cửa sổ cản đường và danh sách `candidates` gợi ý. |
@@ -68,13 +68,14 @@
 
 > **Lưu ý khi đổi thư mục**: Plugin tham chiếu trực tiếp tới bộ thực thi tại chỗ của dự án; nếu bạn dời thư mục sang ổ đĩa khác, chỉ cần nhấp đúp lại [caidatnhanh.bat](caidatnhanh.bat) để tự cập nhật đường dẫn.
 
-### 2. Cấp quyền kết nối Chrome đang dùng (Chỉ bật 1 lần duy nhất)
+### 2. Cài AGY Chrome Extension (Chỉ làm 1 lần — Vĩnh viễn không hỏi quyền &amp; tự gom Tab Group `Antigravity`)
 
-Từ bản cập nhật bảo mật **Chrome 136+ / 144+**, Google khóa cứng việc các phần mềm bên ngoài tự ý bật cổng điều khiển ngầm trên profile cá nhân (nhằm chống mã độc đánh cắp cookie). Vì vậy lần đầu tiên thiết lập máy, bạn cần bật công tắc chính chủ của Chrome:
+Để không bao giờ phải bấm popup *"Allow remote debugging?"* của Chrome 144+ mỗi khi mở lại IDE hoặc khởi động lại máy, hãy nạp tiện ích mở rộng đi kèm dự án:
 
-1. Nếu máy chưa bật sẵn, `caidatnhanh.bat` đã **tự động chép sẵn địa chỉ `chrome://inspect/#remote-debugging` vào Clipboard** — bạn chỉ cần mở tab mới trong Chrome, nhấn **`Ctrl + V`** rồi **`Enter`**.
-2. Tích chọn **Allow remote debugging for this browser instance** (Chrome sẽ tự nhớ cho mọi lần mở sau).
-3. Lần đầu mở Chrome trong ngày, bấm **Allow (Cho phép)** 1 lần trên hộp thoại xác nhận của Chrome — plugin sẽ **giữ nguyên đường ống kết nối suốt cả ngày làm việc** để không hỏi lại ở các nhiệm vụ sau, và khi xong mỗi việc chỉ đóng đúng tab công việc vừa tạo.
+1. Nhấp đúp **[cai-extension-chrome.bat](cai-extension-chrome.bat)** (tự động đăng ký Native Messaging Bridge và chép sẵn đường dẫn thư mục `extension` vào Clipboard).
+2. Mở tab mới trên profile Chrome bạn muốn dùng và truy cập **`chrome://extensions`**.
+3. Bật công tắc **Developer mode** (*Chế độ dành cho nhà phát triển*) ở góc phải trên $\rightarrow$ bấm **Load unpacked** (*Tải tiện ích đã giải nén*) $\rightarrow$ nhấn **`Ctrl + V`** rồi **`Enter`** (chọn thư mục `extension`).
+4. Từ lúc này, Antigravity kết nối tức thì (`0 ms`, vĩnh viễn không hiện popup xin quyền), **chỉ gắn vào đúng tab công việc** trong nhóm tab màu xanh **`Antigravity`** trên thanh tab Chrome và không bao giờ chạm vào các tab cá nhân của bạn. *(Nếu một profile chưa cài extension, hệ thống vẫn hỗ trợ fallback qua `chrome://inspect/#remote-debugging`)*.
 
 <details>
 <summary><strong>Tùy chọn nâng cao cho lập trình viên (CLI <code>agy-desktop</code> &amp; C ABI)</strong></summary>
@@ -98,7 +99,8 @@ node src/cli.mjs daemon-stop
 | Thư mục | Nội dung |
 | --- | --- |
 | [native/](native/) | Engine C# `.NET 10` gọi trực tiếp COM UIA3, `Windows.Graphics.Capture`, `Windows.Media.Ocr` ([LocalOcr.cs](native/LocalOcr.cs)) và hệ thống overlay 120–240Hz. |
-| [src/](src/) | MCP Server Node.js, bộ điều khiển trình duyệt CDP/Playwright, QuickJS/WASM worker và giao diện CLI trong RAM. |
+| [extension/](extension/) | Tiện ích Chrome Manifest V3 kết nối ngầm không popup, cô lập debugger theo tab và tự động gom nhóm tab **`Antigravity`**. |
+| [src/](src/) | MCP Server Node.js, Local Extension Relay Hub ([extension-hub.mjs](src/extension-hub.mjs)), bộ điều khiển trình duyệt CDP/Playwright, QuickJS/WASM worker và giao diện CLI trong RAM. |
 | [.agent/](.agent/) | Bộ quy tắc tự động định tuyến ([AGENTS.md](.agent/rules/AGENTS.md)), hướng dẫn kỹ năng ([SKILL.md](.agent/skills/agy-computer-use/SKILL.md)), subagent `computer-operator` và biểu tượng plugin. |
 | [ffi/](ffi/) | Header `agy_desktop.h` và mã nguồn cầu nối C ABI trên Windows x64. |
 | [scripts/](scripts/) | Kịch bản đóng gói plugin Antigravity và bộ kiểm thử tích hợp thực tế (Desktop, Chrome, Edge, OCR). |

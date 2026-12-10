@@ -10,12 +10,12 @@ use crate::hooks::{
 };
 use crate::trajectory::{CustomCursorMotion, MinimumJerkTrajectory};
 use crate::types::{
-    enumerate_displays, foreground_window, get_display_metrics_for_point,
+    enumerate_displays, extended_frame_bounds, foreground_window, get_display_metrics_for_point,
     get_display_metrics_for_rect, hwnd_from_isize, hwnd_to_isize, is_valid_window,
     is_window_cloaked, is_window_minimized, is_window_visible, json_bool, json_f64, json_i32,
-    json_str, physical_cursor_pos, primary_display_bounds, root_window_from_point,
-    set_physical_cursor_pos, virtual_screen_bounds, window_class_name, window_pid, window_rect,
-    window_title, ColorArgb, PointF, PointI, PointerCue, PresentationTheme, RectI,
+    json_str, physical_cursor_pos, primary_display_bounds, set_physical_cursor_pos,
+    virtual_screen_bounds, window_class_name, window_pid, window_rect, window_title, ColorArgb,
+    PointF, PointI, PointerCue, PresentationTheme, RectI,
 };
 use agy_protocol::{AgyError, AgyResult};
 use base64::Engine;
@@ -36,20 +36,22 @@ use windows::Win32::Foundation::{
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
-    CreateEventW, CreateWaitableTimerExW, GetCurrentThread, GetCurrentThreadId, ResetEvent,
-    SetEvent, SetThreadPriority, SetWaitableTimer, WaitForMultipleObjects,
+    CreateEventW, CreateWaitableTimerExW, GetCurrentThread, GetCurrentThreadId, OpenProcess,
+    QueryFullProcessImageNameW, ResetEvent, SetEvent, SetThreadPriority, SetWaitableTimer,
+    WaitForMultipleObjects, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     THREAD_PRIORITY_ABOVE_NORMAL,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumChildWindows,
-    EnumWindows, GetMessageW, PeekMessageW, PostThreadMessageW, RegisterClassExW, SetTimer,
-    SetWindowDisplayAffinity, SetWindowPos, ShowWindow, TranslateMessage, HWND_NOTOPMOST,
+    EnumWindows, GetMessageW, GetTopWindow, GetWindow, GetWindowLongW, PeekMessageW,
+    PostThreadMessageW, RegisterClassExW, SetTimer, SetWindowDisplayAffinity, SetWindowPos,
+    ShowWindow, TranslateMessage, GWL_EXSTYLE, GW_HWNDNEXT, GW_OWNER, HWND_NOTOPMOST,
     HWND_TOPMOST, MSG, PM_NOREMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
     SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WM_APP, WM_MOUSEACTIVATE, WM_NCHITTEST, WM_QUIT,
     WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP,
 };
-use windows_core::{w, PCWSTR};
+use windows_core::{w, PCWSTR, PWSTR};
 
 const WM_PRESENTATION_CMD: u32 = WM_APP + 10;
 const WM_PRESENTATION_FRAME: u32 = WM_APP + 11;
@@ -1160,6 +1162,22 @@ impl GuiThreadState {
 
         let mut local_clip: Option<RectI> = None;
         if self.pointer.virtual_cursor_mode {
+            if self.browser_anchor_hwnd.0.is_null() {
+                self.rest_pointer();
+                self.rest_highlight();
+                return Ok(());
+            }
+            let guard =
+                cursor_guard_rect_for_point(PointI::new(ix, iy), self.pointer.viewport_clip);
+            if !is_browser_cursor_rect_unobscured(
+                guard,
+                self.browser_anchor_hwnd,
+                &self.shared_hwnds,
+            ) {
+                self.rest_pointer();
+                self.rest_highlight();
+                return Ok(());
+            }
             if let Some(cr) = self.pointer.viewport_clip {
                 if !cr.is_empty() {
                     if !cr.contains_point(ix, iy) {
@@ -1554,12 +1572,23 @@ impl GuiThreadState {
                     return;
                 }
                 if !self.browser_anchor_hwnd.0.is_null()
-                    && (now - self.last_browser_rect_check_ms) >= 32.0
+                    && (now - self.last_browser_rect_check_ms) >= 16.0
                 {
                     self.last_browser_rect_check_ms = now;
-                    // Tab switches are tracked authoritatively in <1ms via CDP `__agyVis` (`document.visibilityState`).
-                    // Avoid hiding the pointer on `window_title` substring diffs (e.g. "(1) Facebook" <-> "Facebook")
-                    // which previously caused the virtual cursor to blink during live SPA updates.
+                    // If the user switched to an unrelated personal tab inside the bound Chrome window,
+                    // hide immediately (stripping `(N) ` notification badges so live SPA badge updates never blink).
+                    if let Some(expected_title) = self.browser_title.as_deref() {
+                        let live_win_title = window_title(self.browser_anchor_hwnd);
+                        if !live_win_title.is_empty()
+                            && !browser_window_title_matches_tab(&live_win_title, expected_title)
+                        {
+                            self.browser_tab_visible = false;
+                            self.rest_pointer();
+                            self.rest_highlight();
+                            self.sync_shared_visibility();
+                            return;
+                        }
+                    }
                     if let Some(live_rect) = try_get_render_rect(self.browser_anchor_hwnd) {
                         if live_rect != self.browser_viewport_rect {
                             self.browser_viewport_rect = live_rect;
@@ -1578,16 +1607,28 @@ impl GuiThreadState {
                             self.sync_shared_visibility();
                             return;
                         }
-                        let top_hwnd = root_window_from_point(tip);
-                        if !top_hwnd.0.is_null()
-                            && !is_same_browser_window_family(top_hwnd, self.browser_anchor_hwnd)
-                            && !self.shared_hwnds.owns(hwnd_to_isize(top_hwnd))
-                        {
+                        let guard =
+                            cursor_guard_rect_for_point(tip, Some(self.browser_viewport_rect));
+                        if !is_browser_cursor_rect_unobscured(
+                            guard,
+                            self.browser_anchor_hwnd,
+                            &self.shared_hwnds,
+                        ) {
                             self.rest_pointer();
                             self.rest_highlight();
                             self.sync_shared_visibility();
                             return;
                         }
+                    }
+                    if self.highlight.visible
+                        && !self.highlight.hidden
+                        && !is_browser_cursor_rect_unobscured(
+                            self.highlight.target_bounds,
+                            self.browser_anchor_hwnd,
+                            &self.shared_hwnds,
+                        )
+                    {
+                        self.rest_highlight();
                     }
                 }
                 self.sync_shared_visibility();
@@ -2156,12 +2197,111 @@ impl Drop for GuiThreadState {
 
 struct BrowserWindowSearch {
     target_pid: u32,
+    browser_hint: Option<String>,
     title_hint: Option<String>,
     win_bounds: Option<RectI>,
     foreground: HWND,
     shared_hwnds: Arc<OverlayHwndTable>,
     best_hwnd: HWND,
     best_score: i32,
+}
+
+pub(crate) fn process_exe_basename_lower(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    // SAFETY: Queries Win32 image path using `PROCESS_QUERY_LIMITED_INFORMATION` and closes the handle immediately.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 520];
+        let mut len = buf.len() as u32;
+        let ok =
+            QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len)
+                .is_ok();
+        let _ = CloseHandle(handle);
+        if !ok || len == 0 {
+            return None;
+        }
+        let full = String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]);
+        let base = full.rsplit(['\\', '/']).next().unwrap_or(&full).trim();
+        if base.is_empty() {
+            None
+        } else {
+            Some(base.to_ascii_lowercase())
+        }
+    }
+}
+
+/// Ensures `Chrome_WidgetWin_1` belongs to an actual web browser (`chrome.exe` / `msedge.exe`),
+/// NEVER an Electron/Chromium desktop app (`Antigravity.exe`, `Code.exe`, `cockpit-tools.exe`, `Docker Desktop.exe`, etc.).
+pub(crate) fn is_matching_browser_process(pid: u32, browser_hint: Option<&str>) -> bool {
+    let Some(exe) = process_exe_basename_lower(pid) else {
+        return false;
+    };
+    match browser_hint.unwrap_or("").trim().to_ascii_lowercase().as_str() {
+        "chrome" => exe == "chrome.exe",
+        "edge" => exe == "msedge.exe",
+        _ => matches!(exe.as_str(), "chrome.exe" | "msedge.exe" | "brave.exe"),
+    }
+}
+
+fn strip_leading_notification_badge(s: &str) -> &str {
+    let t = s.trim();
+    if let Some(rest) = t.strip_prefix('(') {
+        if let Some((inside, after)) = rest.split_once(')') {
+            if !inside.is_empty()
+                && inside.len() <= 10
+                && inside
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '+'))
+            {
+                return after.trim_start();
+            }
+        }
+    }
+    t
+}
+
+fn normalize_browser_window_title(win_title: &str) -> String {
+    let mut s = win_title.trim();
+    for suffix in [
+        " - Google Chrome",
+        " - Microsoft\u{200b} Edge",
+        " - Microsoft Edge",
+        " - Brave",
+    ] {
+        if let Some(stripped) = s.strip_suffix(suffix) {
+            s = stripped.trim();
+            break;
+        }
+    }
+    if let Some(idx) = s.find(" and ") {
+        if s[idx..].contains(" more page") {
+            s = s[..idx].trim();
+        }
+    }
+    strip_leading_notification_badge(s).to_lowercase()
+}
+
+/// Compares Chrome's live Win32 window title (`"<Active Tab> - Google Chrome"`) against a tab's `document.title`,
+/// tolerating `(1) ` notification badge changes and long-title truncation while rejecting unrelated tabs/profiles.
+pub(crate) fn browser_window_title_matches_tab(win_title: &str, tab_title_hint: &str) -> bool {
+    let clean_tab = strip_leading_notification_badge(tab_title_hint)
+        .trim()
+        .to_lowercase();
+    if clean_tab.is_empty() {
+        return true;
+    }
+    let clean_win = normalize_browser_window_title(win_title);
+    if clean_win.is_empty() {
+        return false;
+    }
+    if clean_win.contains(&clean_tab) || clean_tab.contains(&clean_win) {
+        return true;
+    }
+    let win_prefix: String = clean_win.chars().take(16).collect();
+    let tab_prefix: String = clean_tab.chars().take(16).collect();
+    win_prefix.chars().count() >= 8 && win_prefix == tab_prefix
 }
 
 unsafe extern "system" fn enum_browser_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -2184,25 +2324,38 @@ unsafe extern "system" fn enum_browser_windows_proc(hwnd: HWND, lparam: LPARAM) 
         return BOOL(1);
     }
     let pid = window_pid(hwnd);
-    if ctx.target_pid > 0 && pid != ctx.target_pid {
+    if ctx.target_pid > 0 {
+        if pid != ctx.target_pid {
+            return BOOL(1);
+        }
+    } else if !is_matching_browser_process(pid, ctx.browser_hint.as_deref()) {
         return BOOL(1);
+    }
+
+    let win_title = window_title(hwnd);
+    let mut title_matched = false;
+    if let Some(hint) = ctx.title_hint.as_deref() {
+        if !hint.trim().is_empty() {
+            if browser_window_title_matches_tab(&win_title, hint) {
+                title_matched = true;
+            } else if ctx.target_pid == 0 {
+                // In attached/existing Chrome mode, if a Chrome window's active tab title does NOT match
+                // our tab's live `document.title` (e.g. user switched tabs to Zalo/Gmail or opened a 2nd Chrome profile),
+                // never bind the virtual cursor to that Chrome window!
+                return BOOL(1);
+            }
+        }
     }
 
     let mut score = 0i32;
     if ctx.target_pid > 0 && pid == ctx.target_pid {
         score += 1000;
     }
-    if hwnd == ctx.foreground {
-        score += 250;
+    if title_matched {
+        score += 900;
     }
-    if let Some(hint) = ctx.title_hint.as_deref() {
-        if !hint.is_empty()
-            && window_title(hwnd)
-                .to_lowercase()
-                .contains(&hint.to_lowercase())
-        {
-            score += 400;
-        }
+    if hwnd == ctx.foreground {
+        score += 200;
     }
     if let Some(wb) = ctx.win_bounds {
         let scale = get_display_metrics_for_rect(rect).scale;
@@ -2279,16 +2432,100 @@ fn try_get_render_rect(browser_hwnd: HWND) -> Option<RectI> {
     ))
 }
 
+fn cursor_guard_rect_for_point(pt: PointI, clip: Option<RectI>) -> RectI {
+    let raw = RectI::from_xywh(pt.x - 18, pt.y - 18, 46, 50);
+    if let Some(c) = clip {
+        if !c.is_empty() {
+            let inter = raw.intersect(&c);
+            if !inter.is_empty() {
+                return inter;
+            }
+        }
+    }
+    RectI::from_xywh(pt.x - 2, pt.y - 2, 5, 5)
+}
+
 #[inline]
-fn is_same_browser_window_family(top_hwnd: HWND, anchor_hwnd: HWND) -> bool {
-    if top_hwnd.0.is_null() || anchor_hwnd.0.is_null() {
+fn is_owned_popup_of_browser_anchor(cur: HWND, anchor_hwnd: HWND, ex_style: u32) -> bool {
+    if cur.0.is_null() || anchor_hwnd.0.is_null() {
         return false;
     }
-    if top_hwnd == anchor_hwnd {
+    if cur == anchor_hwnd {
         return true;
     }
-    let anchor_pid = window_pid(anchor_hwnd);
-    anchor_pid != 0 && window_pid(top_hwnd) == anchor_pid
+    // 1. Direct Win32 owned popup/dropdown of `anchor_hwnd`
+    if unsafe { GetWindow(cur, GW_OWNER) }.ok() == Some(anchor_hwnd) {
+        return true;
+    }
+    // 2. Small transient toolwindow tooltip/status-bubble belonging to the browser PID
+    //    (NEVER another normal `Chrome_WidgetWin_1` browser profile window, which lacks `WS_EX_TOOLWINDOW`).
+    if (ex_style & WS_EX_TOOLWINDOW.0) != 0 {
+        let anchor_pid = window_pid(anchor_hwnd);
+        if anchor_pid != 0 && window_pid(cur) == anchor_pid {
+            if let Some(r) = window_rect(cur) {
+                if r.width() <= 640 && r.height() <= 200 {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Walks Win32 Z-order top-to-bottom (`GetTopWindow` -> `GW_HWNDNEXT`) skipping our own 5 overlay HWNDs,
+/// avoiding the `WindowFromPoint` + `HTTRANSPARENT` same-thread trap. Returns `true` iff `browser_hwnd`
+/// is visible and NO foreign or sibling browser window above `browser_hwnd` intersects `guard_rect`.
+pub(crate) fn is_browser_cursor_rect_unobscured(
+    guard_rect: RectI,
+    browser_hwnd: HWND,
+    shared_hwnds: &OverlayHwndTable,
+) -> bool {
+    if browser_hwnd.0.is_null()
+        || !is_valid_window(browser_hwnd)
+        || !is_window_visible(browser_hwnd)
+        || is_window_minimized(browser_hwnd)
+        || is_window_cloaked(browser_hwnd)
+    {
+        return false;
+    }
+    if guard_rect.is_empty() {
+        return false;
+    }
+
+    // SAFETY: Standard Win32 Z-order traversal (`GetTopWindow` / `GetWindow(GW_HWNDNEXT)`).
+    unsafe {
+        let mut cur = GetTopWindow(None).unwrap_or_default();
+        let mut steps = 0usize;
+        while !cur.0.is_null() && steps < 512 {
+            steps += 1;
+            if cur == browser_hwnd {
+                return true;
+            }
+            let cur_raw = hwnd_to_isize(cur);
+            if !shared_hwnds.owns(cur_raw)
+                && is_window_visible(cur)
+                && !is_window_minimized(cur)
+                && !is_window_cloaked(cur)
+            {
+                let ex_style = GetWindowLongW(cur, GWL_EXSTYLE) as u32;
+                let is_clickthrough_hud =
+                    (ex_style & WS_EX_LAYERED.0) != 0 && (ex_style & WS_EX_TRANSPARENT.0) != 0;
+                if !is_clickthrough_hud && !is_owned_popup_of_browser_anchor(cur, browser_hwnd, ex_style)
+                {
+                    let cls = window_class_name(cur);
+                    if !matches!(cls.as_str(), "Progman" | "WorkerW") {
+                        if let Some(r) = extended_frame_bounds(cur) {
+                            if !r.intersect(&guard_rect).is_empty() {
+                                return false;
+                            }
+                        }
+                    }
+                }
+            }
+            cur = GetWindow(cur, GW_HWNDNEXT).unwrap_or_default();
+        }
+    }
+    false
 }
 
 fn promote_window_top_non_activating(hwnd: HWND) {
@@ -2755,6 +2992,7 @@ impl OverlayController {
 
     fn find_browser_window(&self, args: &Value) -> AgyResult<HWND> {
         let target_pid = json_i32(args, "pid", 0, 0, i32::MAX)? as u32;
+        let browser_hint = json_str(args, "browser", 32)?.map(str::to_string);
         let title_hint = json_str(args, "title", 300)?.map(str::to_string);
         let has_win_bounds =
             args.get("window_width").is_some() && args.get("window_height").is_some();
@@ -2776,36 +3014,55 @@ impl OverlayController {
             if let Some(cached) = guard.as_ref() {
                 let h = hwnd_from_isize(cached.hwnd);
                 if !h.0.is_null()
-                    && cached.checked_at.elapsed() < Duration::from_millis(400)
+                    && cached.checked_at.elapsed() < Duration::from_millis(250)
                     && is_valid_window(h)
                     && is_window_visible(h)
                     && !is_window_minimized(h)
                     && !is_window_cloaked(h)
                 {
-                    if let Some(cr) = window_rect(h) {
-                        if cr.width() >= 120 && cr.height() >= 120 {
-                            if target_pid > 0 {
-                                if window_pid(h) == target_pid {
+                    let h_pid = window_pid(h);
+                    let proc_ok = if target_pid > 0 {
+                        h_pid == target_pid
+                    } else {
+                        is_matching_browser_process(h_pid, browser_hint.as_deref())
+                    };
+                    let title_ok = if target_pid == 0 {
+                        match title_hint.as_deref() {
+                            Some(hint) if !hint.trim().is_empty() => {
+                                browser_window_title_matches_tab(&window_title(h), hint)
+                            }
+                            _ => true,
+                        }
+                    } else {
+                        true
+                    };
+                    if proc_ok && title_ok {
+                        if let Some(cr) = window_rect(h) {
+                            if cr.width() >= 120 && cr.height() >= 120 {
+                                if target_pid > 0 {
+                                    return Ok(h);
+                                } else if let Some(wb) = win_bounds {
+                                    let scale = get_display_metrics_for_rect(cr).scale;
+                                    let dist = (cr.left - wb.left).abs()
+                                        + (cr.top - wb.top).abs()
+                                        + (cr.width() - wb.width()).abs()
+                                        + (cr.height() - wb.height()).abs();
+                                    let sdist =
+                                        (cr.left - ((wb.left as f32) * scale).round() as i32).abs()
+                                            + (cr.top - ((wb.top as f32) * scale).round() as i32)
+                                                .abs()
+                                            + (cr.width()
+                                                - ((wb.width() as f32) * scale).round() as i32)
+                                                .abs()
+                                            + (cr.height()
+                                                - ((wb.height() as f32) * scale).round() as i32)
+                                                .abs();
+                                    if dist.min(sdist) < 80 {
+                                        return Ok(h);
+                                    }
+                                } else {
                                     return Ok(h);
                                 }
-                            } else if let Some(wb) = win_bounds {
-                                let scale = get_display_metrics_for_rect(cr).scale;
-                                let dist = (cr.left - wb.left).abs()
-                                    + (cr.top - wb.top).abs()
-                                    + (cr.width() - wb.width()).abs()
-                                    + (cr.height() - wb.height()).abs();
-                                let sdist = (cr.left - ((wb.left as f32) * scale).round() as i32)
-                                    .abs()
-                                    + (cr.top - ((wb.top as f32) * scale).round() as i32).abs()
-                                    + (cr.width() - ((wb.width() as f32) * scale).round() as i32)
-                                        .abs()
-                                    + (cr.height() - ((wb.height() as f32) * scale).round() as i32)
-                                        .abs();
-                                if dist.min(sdist) < 80 {
-                                    return Ok(h);
-                                }
-                            } else {
-                                return Ok(h);
                             }
                         }
                     }
@@ -2815,6 +3072,7 @@ impl OverlayController {
 
         let mut search = BrowserWindowSearch {
             target_pid,
+            browser_hint,
             title_hint,
             win_bounds,
             foreground: foreground_window(),
@@ -2922,13 +3180,6 @@ impl OverlayController {
                     return Ok(json!({ "cued": false }));
                 };
                 let cue_title = json_str(args, "title", 280)?.map(str::to_string);
-                self.post_cmd(GuiCommand::BindBrowserViewport {
-                    hwnd: hwnd_to_isize(browser_hwnd),
-                    render_rect,
-                    tab_id: tab_id.clone(),
-                    tab_visible: true,
-                    tab_title: cue_title,
-                })?;
 
                 let vp_w = (json_i32(args, "viewport_width", render_rect.width(), 1, 16384)?
                     as f64)
@@ -2991,23 +3242,26 @@ impl OverlayController {
                 };
 
                 if let Some(pt) = screen_pt {
-                    let mut hit_top = root_window_from_point(pt);
-                    if !is_same_browser_window_family(hit_top, browser_hwnd)
-                        && !self.shared_hwnds.owns(hwnd_to_isize(hit_top))
+                    let guard = cursor_guard_rect_for_point(pt, Some(render_rect));
+                    if !is_browser_cursor_rect_unobscured(guard, browser_hwnd, &self.shared_hwnds)
                         && json_bool(args, "promote_window", false)?
                     {
                         promote_window_top_non_activating(browser_hwnd);
-                        hit_top = root_window_from_point(pt);
                     }
-                    if !is_same_browser_window_family(hit_top, browser_hwnd)
-                        && !self.shared_hwnds.owns(hwnd_to_isize(hit_top))
-                    {
+                    if !is_browser_cursor_rect_unobscured(guard, browser_hwnd, &self.shared_hwnds) {
                         self.post_cmd_if_started(GuiCommand::SetBrowserTabVisibility {
                             tab_id,
                             visible: false,
                         });
                         return Ok(json!({ "cued": false, "obscured": true }));
                     }
+                    self.post_cmd(GuiCommand::BindBrowserViewport {
+                        hwnd: hwnd_to_isize(browser_hwnd),
+                        render_rect,
+                        tab_id: tab_id.clone(),
+                        tab_visible: true,
+                        tab_title: cue_title,
+                    })?;
                     let pulse = json_bool(args, "pulse", false)?;
                     let immediate = json_bool(args, "immediate", false)?;
                     let wait_glide = json_bool(args, "wait_glide", true)?;

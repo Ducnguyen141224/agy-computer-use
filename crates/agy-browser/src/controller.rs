@@ -611,7 +611,18 @@ impl BrowserController {
         pre_metrics: Option<&Value>,
         promote_window: bool,
     ) {
-        let headless = self.state.lock().map(|s| s.headless).unwrap_or(true);
+        let (headless, channel, isolated_pid) = self
+            .state
+            .lock()
+            .map(|s| {
+                let ch = s
+                    .channel
+                    .clone()
+                    .unwrap_or_else(|| "chrome".to_string());
+                let pid = s.isolated_proc.as_ref().and_then(|p| p.pid());
+                (s.headless, ch, pid)
+            })
+            .unwrap_or((true, "chrome".to_string(), None));
         if headless || entry.page.is_closed() {
             return;
         }
@@ -664,6 +675,10 @@ impl BrowserController {
         payload.insert("operation".to_string(), Value::String("cue".to_string()));
         payload.insert("tab_id".to_string(), Value::String(entry.id.clone()));
         payload.insert("tab_visible".to_string(), Value::Bool(true));
+        payload.insert("browser".to_string(), Value::String(channel));
+        if let Some(pid) = isolated_pid {
+            payload.insert("pid".to_string(), json!(pid));
+        }
         if promote_window {
             payload.insert("promote_window".to_string(), Value::Bool(true));
         }

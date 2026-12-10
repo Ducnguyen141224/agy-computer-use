@@ -314,6 +314,10 @@ pub struct IsolatedBrowserProcess {
 }
 
 impl IsolatedBrowserProcess {
+    pub fn pid(&self) -> Option<u32> {
+        self.child.lock().ok()?.as_ref().map(Child::id)
+    }
+
     pub async fn launch(
         channel: &str,
         headless: bool,

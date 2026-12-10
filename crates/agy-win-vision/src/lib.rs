@@ -1174,4 +1174,145 @@ mod tests {
 
         engine.shutdown();
     }
+
+    #[test]
+    fn browser_process_filter_title_badge_matching_and_z_order_occlusion_guard() {
+        use crate::hooks::is_interactive_desktop;
+        use crate::overlay::{
+            browser_window_title_matches_tab, is_browser_cursor_rect_unobscured,
+            is_matching_browser_process,
+        };
+        use crate::types::{hwnd_to_isize, RectI};
+        use crate::OverlayHwndTable;
+        use std::sync::atomic::Ordering;
+        use windows::Win32::Foundation::HINSTANCE;
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW, WS_POPUP,
+        };
+        use windows_core::w;
+
+        // 1. Non-browser processes (test runner, Antigravity.exe, Electron apps) must NEVER match Chrome/Edge
+        assert!(!is_matching_browser_process(std::process::id(), Some("chrome")));
+        assert!(!is_matching_browser_process(std::process::id(), Some("edge")));
+        assert!(!is_matching_browser_process(std::process::id(), None));
+
+        // 2. Notification badge toggles must match (zero flicker) while unrelated tabs/profiles reject
+        assert!(browser_window_title_matches_tab(
+            "(1) Facebook - Google Chrome",
+            "Facebook"
+        ));
+        assert!(browser_window_title_matches_tab(
+            "Facebook - Google Chrome",
+            "(24) Facebook"
+        ));
+        assert!(!browser_window_title_matches_tab(
+            "Zalo - Nguyễn Văn Đức - Google Chrome",
+            "Facebook"
+        ));
+        assert!(!browser_window_title_matches_tab(
+            "Nghiên Cứu Google Ads - Antigravity",
+            "Google Ads - Trình quản lý"
+        ));
+
+        // 3. Live Win32 Z-order occlusion test (verifies our own topmost overlay HWND does NOT obscure anchor,
+        //    whereas a foreign or sibling same-PID window covering anchor immediately reports obscured!)
+        if is_interactive_desktop() {
+            unsafe {
+                let hmod = GetModuleHandleW(None).unwrap_or_default();
+                let make_box = |x: i32, y: i32| {
+                    CreateWindowExW(
+                        WINDOW_EX_STYLE(WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0),
+                        w!("STATIC"),
+                        w!("agy-z-test"),
+                        WS_POPUP,
+                        x,
+                        y,
+                        180,
+                        180,
+                        None,
+                        None,
+                        HINSTANCE(hmod.0),
+                        None,
+                    )
+                    .expect("test popup window")
+                };
+
+                // Place test windows off-screen at (-3000, -3000) so 0 pixels ever flash on the user's monitor
+                // and no desktop app window overlaps the test coordinates.
+                let anchor = make_box(-3000, -3000);
+                let fake_overlay = make_box(-3000, -3000);
+
+                let table = OverlayHwndTable::default();
+                table
+                    .pointer
+                    .store(hwnd_to_isize(fake_overlay), Ordering::Release);
+
+                let _ = ShowWindow(anchor, SW_SHOWNOACTIVATE);
+                let _ = ShowWindow(fake_overlay, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(
+                    anchor,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+                let _ = SetWindowPos(
+                    fake_overlay,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+
+                let guard = RectI::from_xywh(-2960, -2960, 48, 48);
+                assert!(
+                    is_browser_cursor_rect_unobscured(guard, anchor, &table),
+                    "owned topmost pointer overlay must be skipped during Z-order occlusion walk"
+                );
+
+                // Now show a normal non-toolwindow covering window above `anchor`
+                let covering_normal = CreateWindowExW(
+                    WINDOW_EX_STYLE(WS_EX_NOACTIVATE.0),
+                    w!("STATIC"),
+                    w!("agy-covering-normal"),
+                    WS_POPUP,
+                    -3000,
+                    -3000,
+                    180,
+                    180,
+                    None,
+                    None,
+                    HINSTANCE(hmod.0),
+                    None,
+                )
+                .expect("covering normal popup");
+                let _ = ShowWindow(covering_normal, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(
+                    covering_normal,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+
+                assert!(
+                    !is_browser_cursor_rect_unobscured(guard, anchor, &table),
+                    "covering top-level window (even same PID!) must immediately mark browser cursor obscured"
+                );
+
+                let _ = DestroyWindow(covering_normal);
+                let _ = DestroyWindow(fake_overlay);
+                let _ = DestroyWindow(anchor);
+            }
+        }
+    }
 }

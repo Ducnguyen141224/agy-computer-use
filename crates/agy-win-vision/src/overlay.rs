@@ -1,8 +1,7 @@
 use crate::canvas::{
-    build_pointer_aura, draw_text_mask_aligned, paint_screen_frame,
-    paint_highlight_frame_into, paint_pointer_frame, paint_status_banner, LayeredSurface,
-    PremultipliedBgraCanvas, RawBitmap, CUE_DURATION_MS, HIGHLIGHT_PAD, POINTER_INSET,
-    POINTER_SIDE,
+    build_pointer_aura, draw_text_mask_aligned, paint_highlight_frame_into, paint_pointer_frame,
+    paint_screen_frame, paint_status_banner, LayeredSurface, PremultipliedBgraCanvas, RawBitmap,
+    CUE_DURATION_MS, HIGHLIGHT_PAD, POINTER_INSET, POINTER_SIDE,
 };
 use crate::hooks::{
     ensure_interactive_desktop, is_interactive_desktop, SafetyController, FADE_OUT_MS,

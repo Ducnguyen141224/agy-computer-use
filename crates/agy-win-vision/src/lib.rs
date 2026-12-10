@@ -8,7 +8,7 @@ pub mod types;
 
 pub use agy_protocol::{AgyError, AgyResult, VisionHooks};
 pub use canvas::{
-    build_pointer_aura, paint_screen_frame, paint_highlight_box, paint_pointer_frame,
+    build_pointer_aura, paint_highlight_box, paint_pointer_frame, paint_screen_frame,
     paint_status_banner, render_synthetic_text_bitmap, render_synthetic_text_png, LayeredSurface,
     PremultipliedBgraCanvas, RawBitmap, AURA_ORIGIN, AURA_SIDE, CUE_DURATION_MS, HIGHLIGHT_PAD,
     POINTER_INSET, POINTER_SIDE,

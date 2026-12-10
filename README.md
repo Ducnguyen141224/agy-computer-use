@@ -18,11 +18,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ducnguyen141224/agy-computer-use/releases"><img src="docs/assets/badges/release-rust.svg" alt="AGY Computer Use v1.5.2 Pure Rust"></a>
+  <a href="https://github.com/Ducnguyen141224/agy-computer-use/releases"><img src="docs/assets/badges/release-rust.svg" alt="AGY Computer Use v1.5.3 Pure Rust"></a>
   <a href="LICENSE"><img src="docs/assets/badges/license-mit.svg" alt="Giấy phép MIT"></a>
 </p>
 
-<p align="center"><strong>v1.5.2 Pure Rust</strong> · Bộ cài giao diện 1-click <code>Setup.exe</code> · Tự động cập nhật ngầm 100% · 20 công cụ MCP · Chuyển động 120–240 Hz không chớp · Local OCR ~7–54 ms · 100% trong RAM</p>
+<p align="center"><strong>v1.5.3 Pure Rust</strong> · Bộ cài giao diện 1-click <code>Setup.exe</code> · Tự động cập nhật ngầm 100% · 20 công cụ MCP · Chuyển động 120–240 Hz không chớp · Local OCR ~7–54 ms · 100% trong RAM</p>
 
 <p align="center">
   <a href="https://github.com/Ducnguyen141224/agy-computer-use/releases">Trang phát hành</a> ·
@@ -130,7 +130,7 @@ Workspace Cargo gồm **8 crate Pure Rust** được phân tách rõ ràng theo 
 | [crates/agy-installer/](crates/agy-installer/) | Bộ cài đặt và cập nhật giao diện Win32 Per-Monitor DPI V2 1-click (`AGY-Computer-Use-Setup-x64.exe`, [main.rs](crates/agy-installer/src/main.rs)) có nhúng payload kiểm tra toàn vẹn `SHA-256`. |
 | [extension/](extension/) | Tiện ích Chrome Manifest V3 kết nối ngầm không popup, cô lập debugger theo tab và tự động gom nhóm tab **`Antigravity`**. |
 | [.agent/](.agent/) | Bộ quy tắc tự động định tuyến ([AGENTS.md](.agent/rules/AGENTS.md)), hướng dẫn kỹ năng ([SKILL.md](.agent/skills/agy-computer-use/SKILL.md)), subagent `computer-operator` và biểu tượng plugin. |
-| [ffi/](ffi/) · [scripts/](scripts/) · [tests-parity/](tests-parity/) | Header C ABI [agy_desktop.h](ffi/agy_desktop.h), kịch bản đóng gói plugin [build-plugin.ps1](scripts/build-plugin.ps1), bộ kiểm thử đối chiếu chuẩn vàng (Golden Parity &amp; FFI/E2E). |
+| [ffi/](ffi/) · [scripts/](scripts/) · [tests-parity/](tests-parity/) | Header C ABI [agy_desktop.h](ffi/agy_desktop.h), kịch bản đóng gói plugin [build-plugin.ps1](scripts/build-plugin.ps1), bộ kiểm thử đối chiếu hợp đồng chuẩn (Golden Contract &amp; FFI/E2E) và tài liệu kiến trúc hệ thống [ARCHITECTURE.md](ARCHITECTURE.md). |
 
 ## Tài liệu và Kiểm thử
 
@@ -158,7 +158,7 @@ cargo test --manifest-path tests-parity/Cargo.toml --test protocol_golden_parity
 ```
 
 - [Engine Local Windows OCR (Rust)](crates/agy-win-vision/src/ocr.rs) · [Bộ hiển thị con trỏ &amp; viền 180Hz](crates/agy-win-vision/src/overlay.rs) · [Engine UIA3 STA COM](crates/agy-win-core/src/uia.rs)
-- [Bộ điều khiển Chrome Direct CDP &amp; Tab Group](crates/agy-browser/src/controller.rs) · [QuickJS-NG Workflow Runtime](crates/agy-quickjs/src/runtime.rs)
+- [Bộ điều khiển Chrome Direct CDP &amp; Tab Group](crates/agy-browser/src/controller.rs) · [QuickJS-NG Workflow Runtime](crates/agy-quickjs/src/runtime.rs) · [Tài liệu kiến trúc Pure Rust](ARCHITECTURE.md)
 - [Quy tắc tự động kích hoạt trong Antigravity](.agent/rules/AGENTS.md) · [Tài liệu kỹ năng đầy đủ](.agent/skills/agy-computer-use/SKILL.md)
 
 ## Giấy phép

@@ -49,6 +49,11 @@ $pluginManifest = [ordered]@{
     displayName = 'Windows Computer Use'
     version = $pkgVersion
     repository = 'https://github.com/Ducnguyen141224/agy-computer-use'
+    license = 'MIT'
+    author = [ordered]@{
+        name = 'Duc Nguyen'
+        url = 'https://github.com/Ducnguyen141224'
+    }
     description = 'Pure-Rust Windows UIA3 + Local Windows OCR desktop and signed-in Chrome computer use with Set-of-Marks, 180Hz smooth visual indicators, action diffs and QuickJS workflows.'
     logo = 'assets/logo.svg'
     suggestedPrompts = @(
@@ -87,8 +92,12 @@ if (Test-Path -LiteralPath $ExePath) {
     }
 }
 
-$readmeText = "AGY Computer Use for Windows v$pkgVersion (Pure Rust)`n`nThis local plugin uses the built native Rust runtime at $ExePath. Run `"$ExePath`" --update or capnhat.bat anytime to check for and install updates.`n"
+$readmeText = "AGY Computer Use for Windows v$pkgVersion (Pure Rust)`n`nLicensed under the MIT License (Copyright (c) 2026 Duc Nguyen).`nThis local plugin uses the built native Rust runtime at $ExePath. Run `"$ExePath`" --update or capnhat.bat anytime to check for and install updates.`n"
 Write-Utf8File (Join-Path $target 'README.md') $readmeText
+$licPath = Join-Path $projectRoot 'LICENSE'
+if (Test-Path -LiteralPath $licPath) {
+    Write-Utf8File (Join-Path $target 'LICENSE') ([IO.File]::ReadAllText($licPath))
+}
 
 $dllSrc = Join-Path (Split-Path -Parent $ExePath) 'agy_desktop.dll'
 if (Test-Path -LiteralPath $dllSrc) {

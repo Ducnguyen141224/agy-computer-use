@@ -19,6 +19,7 @@
 
 <p align="center">
   <a href="https://github.com/Ducnguyen141224/agy-computer-use/releases"><img src="docs/assets/badges/release-rust.svg" alt="AGY Computer Use v1.5.2 Pure Rust"></a>
+  <a href="LICENSE"><img src="docs/assets/badges/license-mit.svg" alt="Giấy phép MIT"></a>
 </p>
 
 <p align="center"><strong>v1.5.2 Pure Rust</strong> · Bộ cài giao diện 1-click <code>Setup.exe</code> · Tự động cập nhật ngầm 100% · 20 công cụ MCP · Chuyển động 120–240 Hz không chớp · Local OCR ~7–54 ms · 100% trong RAM</p>
@@ -28,7 +29,8 @@
   <a href="#tính-năng">Tính năng</a> ·
   <a href="#hướng-dẫn-cài-đặt">Hướng dẫn cài đặt</a> ·
   <a href="#cấu-trúc-dự-án">Cấu trúc dự án</a> ·
-  <a href="#tài-liệu-và-kiểm-thử">Tài liệu &amp; Kiểm thử</a>
+  <a href="#tài-liệu-và-kiểm-thử">Tài liệu &amp; Kiểm thử</a> ·
+  <a href="#giấy-phép">Giấy phép MIT</a>
 </p>
 
 <table>
@@ -85,7 +87,7 @@
 
 > **Dành cho tác giả khi phát hành bản mới**: Chạy `.\scripts\bump-version.ps1 -Version X.Y.Z -CommitAndTag -Push` — GitHub Actions ([release.yml](.github/workflows/release.yml)) sẽ tự động biên dịch và xuất bản cả **`AGY-Computer-Use-Setup-x64.exe`** lẫn gói auto-update lên GitHub Releases.
 
-### 2. Cài AGY Chrome Extension (Chỉ làm 1 lần — Vĩnh viễn không hỏi quyền &amp; tự gom Tab Group `Antigravity`)
+### 3. Cài AGY Chrome Extension (Chỉ làm 1 lần — Vĩnh viễn không hỏi quyền &amp; tự gom Tab Group `Antigravity`)
 
 Để không bao giờ phải bấm popup *"Allow remote debugging?"* của Chrome 144+ mỗi khi mở lại IDE hoặc khởi động lại máy, hãy nạp tiện ích mở rộng đi kèm dự án:
 
@@ -114,7 +116,7 @@ Thư viện động C ABI trên Windows x64 tương thích 100% với header [ff
 
 ## Cấu trúc dự án
 
-Workspace Cargo gồm **7 crate Pure Rust** được phân tách rõ ràng theo miền chức năng:
+Workspace Cargo gồm **8 crate Pure Rust** được phân tách rõ ràng theo miền chức năng:
 
 | Crate / Thư mục | Nội dung |
 | --- | --- |
@@ -125,6 +127,7 @@ Workspace Cargo gồm **7 crate Pure Rust** được phân tách rõ ràng theo 
 | [crates/agy-quickjs/](crates/agy-quickjs/) | Máy ảo QuickJS-NG C11 nhúng cô lập 32 MiB ([runtime.rs](crates/agy-quickjs/src/runtime.rs)) cho `desktop_run` với `desktop.bindApp()`, `browser.openTab()` và `browser.bindTab()`. |
 | [crates/agy-server/](crates/agy-server/) | Tệp thực thi hợp nhất `agy-computer-use.exe` ([main.rs](crates/agy-server/src/main.rs)): MCP stdio server, `DesktopController`, Named Pipe daemon, CLI, Extension Hub &amp; Native Host. |
 | [crates/agy-ffi/](crates/agy-ffi/) | Thư viện chia sẻ C ABI `agy_desktop.dll` (`cdylib`, [lib.rs](crates/agy-ffi/src/lib.rs)) giao tiếp Named Pipe bảo mật cùng tài khoản Windows. |
+| [crates/agy-installer/](crates/agy-installer/) | Bộ cài đặt và cập nhật giao diện Win32 Per-Monitor DPI V2 1-click (`AGY-Computer-Use-Setup-x64.exe`, [main.rs](crates/agy-installer/src/main.rs)) có nhúng payload kiểm tra toàn vẹn `SHA-256`. |
 | [extension/](extension/) | Tiện ích Chrome Manifest V3 kết nối ngầm không popup, cô lập debugger theo tab và tự động gom nhóm tab **`Antigravity`**. |
 | [.agent/](.agent/) | Bộ quy tắc tự động định tuyến ([AGENTS.md](.agent/rules/AGENTS.md)), hướng dẫn kỹ năng ([SKILL.md](.agent/skills/agy-computer-use/SKILL.md)), subagent `computer-operator` và biểu tượng plugin. |
 | [ffi/](ffi/) · [scripts/](scripts/) · [tests-parity/](tests-parity/) | Header C ABI [agy_desktop.h](ffi/agy_desktop.h), kịch bản đóng gói plugin [build-plugin.ps1](scripts/build-plugin.ps1), bộ kiểm thử đối chiếu chuẩn vàng (Golden Parity &amp; FFI/E2E). |
@@ -158,4 +161,12 @@ cargo test --manifest-path tests-parity/Cargo.toml --test protocol_golden_parity
 - [Bộ điều khiển Chrome Direct CDP &amp; Tab Group](crates/agy-browser/src/controller.rs) · [QuickJS-NG Workflow Runtime](crates/agy-quickjs/src/runtime.rs)
 - [Quy tắc tự động kích hoạt trong Antigravity](.agent/rules/AGENTS.md) · [Tài liệu kỹ năng đầy đủ](.agent/skills/agy-computer-use/SKILL.md)
 
-<p align="center"><sub>AGY Computer Use · Plugin điều khiển Windows &amp; Chrome 100% Pure Rust cho Google Antigravity</sub></p>
+## Giấy phép
+
+Dự án **AGY Computer Use** được phát hành theo **[Giấy phép MIT (MIT License)](LICENSE)** — Bản quyền © 2026 **Duc Nguyen** ([`@Ducnguyen141224`](https://github.com/Ducnguyen141224)).
+
+| Quyền được cấp (Miễn phí) | Điều kiện duy nhất | Giới hạn trách nhiệm |
+| --- | --- | --- |
+| Sử dụng thương mại &amp; cá nhân · Sao chép · Sửa đổi mã nguồn · Phân phối &amp; đóng gói tích hợp (`sublicense`) | Giữ nguyên dòng thông báo bản quyền và nội dung giấy phép [LICENSE](LICENSE) trong các bản sao hoặc bản phân phối | Phần mềm được cung cấp *"nguyên trạng"* (`"AS IS"`), không kèm bảo đảm pháp lý; xem toàn văn tại [LICENSE](LICENSE) và ghi nhận thành phần nguồn mở tại [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
+
+<p align="center"><sub>AGY Computer Use · Plugin điều khiển Windows &amp; Chrome 100% Pure Rust cho Google Antigravity · Phát hành theo <a href="LICENSE">Giấy phép MIT</a></sub></p>

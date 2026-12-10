@@ -32,7 +32,7 @@ foreach ($relJson in @('extension\manifest.json', 'antigravity-plugin\plugin.jso
     }
 }
 
-# 3. Sync .agent/{assets,rules,agents,skills} -> antigravity-plugin/
+# 3. Sync .agent/{assets,rules,agents,skills} + LICENSE -> antigravity-plugin/
 foreach ($sub in @('assets\logo.svg', 'rules\AGENTS.md', 'agents\computer-operator.md', 'skills\agy-computer-use\SKILL.md')) {
     $src = Join-Path $projectRoot (".agent\$sub")
     $dst = Join-Path $projectRoot ("antigravity-plugin\$sub")
@@ -40,6 +40,10 @@ foreach ($sub in @('assets\logo.svg', 'rules\AGENTS.md', 'agents\computer-operat
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dst)) | Out-Null
         Copy-Item -Force -LiteralPath $src -Destination $dst
     }
+}
+$rootLicense = Join-Path $projectRoot 'LICENSE'
+if (Test-Path -LiteralPath $rootLicense) {
+    Copy-Item -Force -LiteralPath $rootLicense -Destination (Join-Path $projectRoot 'antigravity-plugin\LICENSE')
 }
 
 # 4. Release badge SVG & README.md version banner

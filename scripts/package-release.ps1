@@ -102,7 +102,7 @@ try {
         Add-ZipDir (Join-Path $projectRoot 'extension') 'extension'
         Add-ZipDir (Join-Path $projectRoot '.agent') '.agent'
 
-        foreach ($f in @('install.ps1', 'caidatnhanh.bat', 'capnhat.bat', 'cai-extension-chrome.bat', 'README.md')) {
+        foreach ($f in @('install.ps1', 'caidatnhanh.bat', 'capnhat.bat', 'cai-extension-chrome.bat', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md')) {
             $fp = Join-Path $projectRoot $f
             if (Test-Path -LiteralPath $fp) {
                 Add-ZipFile $fp $f

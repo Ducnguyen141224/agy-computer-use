@@ -1,0 +1,5 @@
+﻿# Build target: x86_64-pc-windows-gnullvm (portable LLVM-MinGW, no Visual Studio required).
+# Put `<llvm-mingw>\bin` and `%USERPROFILE%\.cargo\bin` on PATH (setup.ps1 does this automatically);
+# rustc then finds `x86_64-w64-mingw32-clang` and the `cc` crate finds the matching C compiler/archiver.
+[target.x86_64-pc-windows-gnullvm]
+linker = "x86_64-w64-mingw32-clang"

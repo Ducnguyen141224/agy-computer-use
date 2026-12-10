@@ -1,0 +1,2591 @@
+{
+  "total_cases": 206,
+  "cases": [
+    {
+      "index": 0,
+      "tool": "desktop_read",
+      "args": {
+        "operation": "snapshot"
+      },
+      "valid": false,
+      "error_message": "snapshot requires window_id or root_ref and no collection/OCR fields."
+    },
+    {
+      "index": 1,
+      "tool": "desktop_read",
+      "args": {
+        "operation": "snapshot",
+        "window_id": "w",
+        "reader_id": "r"
+      },
+      "valid": false,
+      "error_message": "snapshot requires window_id or root_ref and no collection/OCR fields."
+    },
+    {
+      "index": 2,
+      "tool": "desktop_read",
+      "args": {
+        "operation": "snapshot",
+        "window_id": "w",
+        "granularity": "word"
+      },
+      "valid": false,
+      "error_message": "snapshot requires window_id or root_ref and no collection/OCR fields."
+    },
+    {
+      "index": 3,
+      "tool": "desktop_read",
+      "args": {
+        "operation": "snapshot",
+        "window_id": "w",
+        "max_marks": 20
+      },
+      "valid": false,
+      "error_message": "snapshot requires window_id or root_ref and no collection/OCR fields."
+    },
+    {
+      "index": 4,
+      "tool": "desktop_read",
+      "args": {
+        "operation": "snapshot",
+        "window_id": "w"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 5,
+      "tool": "desktop_read",
+      "args": {
+        "operation": "collect"
+      },
+      "valid": false,
+      "error_message": "collect requires exactly one root_ref or reader_id; continuation direction is fixed."
+    },
+    {
+      "index": 6,
+      "tool": "desktop_read",
+      "args": {
+        "operation": "collect",
+        "root_ref": "@a",
+        "reader_id": "r"
+      },
+      "valid": false,
+      "error_message": "collect requires exactly one root_ref or reader_id; continuation direction is fixed."
+    },
+    {
+      "index": 7,
+      "tool": "desktop_read",
+      "args": {
+        "operation": "collect",
+        "reader_id": "r",
+        "direction": "up"
+      },
+      "valid": false,
+      "error_message": "collect requires exactly one root_ref or reader_id; continuation direction is fixed."
+    },
+    {
+      "index": 8,
+      "tool": "desktop_read",
+      "args": {
+        "operation": "collect",
+        "root_ref": "@a",
+        "budget_ms": 12000
+      },
+      "valid": false,
+      "error_message": "arguments.budget_ms is out of range."
+    },
+    {
+      "index": 9,
+      "tool": "desktop_read",
+      "args": {
+        "operation": "collect",
+        "reader_id": "r",
+        "max_pages": 2
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 10,
+      "tool": "desktop_read",
+      "args": {
+        "operation": "ocr"
+      },
+      "valid": false,
+      "error_message": "ocr requires window_id or root_ref."
+    },
+    {
+      "index": 11,
+      "tool": "desktop_read",
+      "args": {
+        "operation": "ocr",
+        "window_id": "w",
+        "reader_id": "r"
+      },
+      "valid": false,
+      "error_message": "Collection fields do not apply to ocr."
+    },
+    {
+      "index": 12,
+      "tool": "desktop_read",
+      "args": {
+        "operation": "ocr",
+        "root_ref": "@a",
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 10,
+          "height": 10
+        }
+      },
+      "valid": false,
+      "error_message": "Choose root_ref or region for ocr, not both."
+    },
+    {
+      "index": 13,
+      "tool": "desktop_read",
+      "args": {
+        "operation": "ocr",
+        "window_id": "w",
+        "granularity": "word",
+        "language": "auto",
+        "max_marks": 80,
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 200,
+          "height": 100
+        }
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 14,
+      "tool": "desktop_read",
+      "args": {
+        "operation": "ocr",
+        "root_ref": "@canvas"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 15,
+      "tool": "desktop_batch",
+      "args": {
+        "commands": [
+          {
+            "tool": "desktop_system",
+            "arguments": {
+              "operation": "control_resume"
+            }
+          }
+        ]
+      },
+      "valid": false,
+      "error_message": "Control lifecycle operations require a direct desktop_system call, never a batch."
+    },
+    {
+      "index": 16,
+      "tool": "desktop_batch",
+      "args": {
+        "commands": [
+          {
+            "tool": "desktop_system",
+            "arguments": {
+              "operation": "control_start"
+            }
+          }
+        ]
+      },
+      "valid": false,
+      "error_message": "Control lifecycle operations require a direct desktop_system call, never a batch."
+    },
+    {
+      "index": 17,
+      "tool": "desktop_batch",
+      "args": {
+        "commands": [
+          {
+            "tool": "desktop_system",
+            "arguments": {
+              "operation": "control_end"
+            }
+          }
+        ]
+      },
+      "valid": false,
+      "error_message": "Control lifecycle operations require a direct desktop_system call, never a batch."
+    },
+    {
+      "index": 18,
+      "tool": "desktop_batch",
+      "args": {
+        "commands": [
+          {
+            "tool": "desktop_act",
+            "arguments": {
+              "action": "set_value",
+              "ref": "@existing",
+              "text": "valid"
+            }
+          },
+          {
+            "tool": "desktop_act",
+            "arguments": {
+              "action": "click"
+            }
+          }
+        ]
+      },
+      "valid": false,
+      "error_message": "ref is required for this operation."
+    },
+    {
+      "index": 19,
+      "tool": "desktop_batch",
+      "args": {
+        "commands": [
+          {
+            "tool": "desktop_act",
+            "arguments": {
+              "action": "check",
+              "ref": "@existing",
+              "expect": {
+                "property": "checked",
+                "equals": "yes"
+              }
+            }
+          }
+        ]
+      },
+      "valid": false,
+      "error_message": "Postcondition equals has the wrong type."
+    },
+    {
+      "index": 20,
+      "tool": "desktop_batch",
+      "args": {
+        "commands": [
+          {
+            "tool": "desktop_capture",
+            "arguments": {
+              "window_id": "w"
+            }
+          },
+          {
+            "tool": "desktop_capture",
+            "arguments": {
+              "window_id": "w"
+            }
+          },
+          {
+            "tool": "desktop_capture",
+            "arguments": {
+              "window_id": "w"
+            }
+          },
+          {
+            "tool": "desktop_capture",
+            "arguments": {
+              "window_id": "w"
+            }
+          },
+          {
+            "tool": "desktop_capture",
+            "arguments": {
+              "window_id": "w"
+            }
+          }
+        ]
+      },
+      "valid": false,
+      "error_message": "A batch can contain at most four captures."
+    },
+    {
+      "index": 21,
+      "tool": "desktop_batch",
+      "args": {
+        "commands": [
+          {
+            "tool": "desktop_capture",
+            "arguments": {
+              "window_id": "w"
+            }
+          },
+          {
+            "tool": "desktop_capture",
+            "arguments": {
+              "window_id": "w"
+            }
+          },
+          {
+            "tool": "desktop_capture",
+            "arguments": {
+              "window_id": "w"
+            }
+          },
+          {
+            "tool": "desktop_capture",
+            "arguments": {
+              "window_id": "w"
+            }
+          }
+        ]
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 22,
+      "tool": "desktop_act",
+      "args": {
+        "action": "run_shell"
+      },
+      "valid": false,
+      "error_message": "arguments.action is not a supported value."
+    },
+    {
+      "index": 23,
+      "tool": "desktop_observe",
+      "args": {
+        "window_id": "w",
+        "limit": 10000
+      },
+      "valid": false,
+      "error_message": "arguments.limit is out of range."
+    },
+    {
+      "index": 24,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click",
+        "shell": "anything"
+      },
+      "valid": false,
+      "error_message": "arguments.shell is unknown."
+    },
+    {
+      "index": 25,
+      "tool": "desktop_act",
+      "args": {
+        "action": "set_value",
+        "ref": "@r",
+        "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "valid": false,
+      "error_message": "arguments.text is too long."
+    },
+    {
+      "index": 26,
+      "tool": "desktop_capture",
+      "args": {
+        "window_id": "w",
+        "region": {
+          "x": 0
+        }
+      },
+      "valid": false,
+      "error_message": "arguments.region.y is required."
+    },
+    {
+      "index": 27,
+      "tool": "desktop_find",
+      "args": {
+        "window_id": "w"
+      },
+      "valid": false,
+      "error_message": "find requires a search filter."
+    },
+    {
+      "index": 28,
+      "tool": "desktop_find",
+      "args": {
+        "window_id": "w",
+        "states": {
+          "unsupported_state": true
+        }
+      },
+      "valid": false,
+      "error_message": "arguments.states key is not a supported value."
+    },
+    {
+      "index": 29,
+      "tool": "desktop_find",
+      "args": {
+        "window_id": "w",
+        "states": {
+          "readonly": "false"
+        }
+      },
+      "valid": false,
+      "error_message": "arguments.states.readonly has the wrong type."
+    },
+    {
+      "index": 30,
+      "tool": "desktop_find",
+      "args": {
+        "window_id": "w",
+        "states": {}
+      },
+      "valid": false,
+      "error_message": "arguments.states has an invalid property count."
+    },
+    {
+      "index": 31,
+      "tool": "desktop_find",
+      "args": {
+        "window_id": "w",
+        "automation_id": "field",
+        "states": {
+          "readonly": false,
+          "enabled": true
+        }
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 32,
+      "tool": "desktop_find",
+      "args": {
+        "window_id": "w",
+        "role": "button",
+        "pick": "nth"
+      },
+      "valid": false,
+      "error_message": "index is required only for pick=nth."
+    },
+    {
+      "index": 33,
+      "tool": "desktop_find",
+      "args": {
+        "window_id": "w",
+        "role": "button",
+        "pick": "first",
+        "index": 0
+      },
+      "valid": false,
+      "error_message": "index is required only for pick=nth."
+    },
+    {
+      "index": 34,
+      "tool": "desktop_find",
+      "args": {
+        "window_id": "w",
+        "role": "button",
+        "pick": "nth",
+        "index": 2
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 35,
+      "tool": "desktop_act",
+      "args": {
+        "action": "press_key",
+        "ref": "@field",
+        "key": "Ctrl+Alt+Delete",
+        "force": true
+      },
+      "valid": false,
+      "error_message": "Windows secure attention cannot be synthesized."
+    },
+    {
+      "index": 36,
+      "tool": "desktop_act",
+      "args": {
+        "action": "press_key",
+        "ref": "@field",
+        "key": "Meta+L"
+      },
+      "valid": false,
+      "error_message": "This desktop/app lifecycle shortcut requires force."
+    },
+    {
+      "index": 37,
+      "tool": "desktop_act",
+      "args": {
+        "action": "press_key",
+        "ref": "@field",
+        "key": "Cmd+Win+A"
+      },
+      "valid": false,
+      "error_message": "Unsupported key chord."
+    },
+    {
+      "index": 38,
+      "tool": "desktop_act",
+      "args": {
+        "action": "press_key",
+        "ref": "@field",
+        "key": "Alt+F4"
+      },
+      "valid": false,
+      "error_message": "This desktop/app lifecycle shortcut requires force."
+    },
+    {
+      "index": 39,
+      "tool": "desktop_act",
+      "args": {
+        "action": "press_key",
+        "ref": "@field",
+        "key": "Alt+F4",
+        "force": true
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 40,
+      "tool": "desktop_act",
+      "args": {
+        "action": "press_key",
+        "ref": "@field",
+        "key": "Ctrl+Shift+Esc"
+      },
+      "valid": false,
+      "error_message": "This desktop/app lifecycle shortcut requires force."
+    },
+    {
+      "index": 41,
+      "tool": "desktop_act",
+      "args": {
+        "action": "press_key",
+        "ref": "@field",
+        "key": "Ctrl+Shift+Esc",
+        "force": true
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 42,
+      "tool": "desktop_act",
+      "args": {
+        "action": "press_key",
+        "ref": "@field",
+        "key": "Win+L",
+        "force": true
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 43,
+      "tool": "desktop_act",
+      "args": {
+        "action": "press_key",
+        "ref": "@field",
+        "key": "Ctrl+A"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 44,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click",
+        "ref": "@r",
+        "modifiers": [
+          "ctrl",
+          "ctrl"
+        ]
+      },
+      "valid": false,
+      "error_message": "Unique modifiers apply to click, wheel or drag gestures."
+    },
+    {
+      "index": 45,
+      "tool": "desktop_act",
+      "args": {
+        "action": "drag",
+        "ref": "@r",
+        "to_ref": "@other",
+        "to_x": 2
+      },
+      "valid": false,
+      "error_message": "Choose a destination ref or capture point, not both."
+    },
+    {
+      "index": 46,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click_mark",
+        "window_id": "w",
+        "capture_id": "c1",
+        "mark": 3,
+        "modifiers": [
+          "ctrl"
+        ],
+        "observe_after": "diff",
+        "settle_ms": 100
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 47,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click",
+        "ref": "@r",
+        "auto_scroll": true,
+        "observe_after": "snapshot"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 48,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click_mark",
+        "window_id": "w",
+        "capture_id": "c1"
+      },
+      "valid": false,
+      "error_message": "mark is required for this operation."
+    },
+    {
+      "index": 49,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click_mark",
+        "window_id": "w",
+        "capture_id": "c1",
+        "mark": 1,
+        "ref": "@r"
+      },
+      "valid": false,
+      "error_message": "click_mark uses window_id, capture_id and mark."
+    },
+    {
+      "index": 50,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click",
+        "ref": "@r",
+        "mark": 1
+      },
+      "valid": false,
+      "error_message": "mark applies to click_mark only."
+    },
+    {
+      "index": 51,
+      "tool": "desktop_act",
+      "args": {
+        "action": "type_text",
+        "window_id": "w",
+        "text": "hello canvas"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 52,
+      "tool": "desktop_act",
+      "args": {
+        "action": "press_key",
+        "window_id": "w",
+        "key": "Enter"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 53,
+      "tool": "desktop_act",
+      "args": {
+        "action": "type_text",
+        "text": "missing target"
+      },
+      "valid": false,
+      "error_message": "type_text requires ref or window_id."
+    },
+    {
+      "index": 54,
+      "tool": "desktop_act",
+      "args": {
+        "action": "press_key",
+        "key": "Enter"
+      },
+      "valid": false,
+      "error_message": "press_key requires ref or window_id."
+    },
+    {
+      "index": 55,
+      "tool": "desktop_act",
+      "args": {
+        "action": "type_text",
+        "ref": "@r",
+        "text": "12345",
+        "interval_ms": 1700
+      },
+      "valid": false,
+      "error_message": "interval_ms applies to type_text and total typing delay must fit 8000 ms."
+    },
+    {
+      "index": 56,
+      "tool": "desktop_act",
+      "args": {
+        "action": "type_text",
+        "ref": "@r",
+        "text": "1234",
+        "interval_ms": 1800,
+        "timeout_ms": 3500
+      },
+      "valid": false,
+      "error_message": "Typing delay plus verification timeout must fit 10000 ms."
+    },
+    {
+      "index": 57,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click_ocr",
+        "window_id": "w",
+        "text": "Save Changes",
+        "exact": false,
+        "index": 1,
+        "observe_after": "diff"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 58,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click_ocr",
+        "window_id": "w",
+        "capture_id": "c1",
+        "text": "OK"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 59,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click_ocr",
+        "window_id": "w",
+        "capture_id": "c1",
+        "text": "OK",
+        "language": "en-US"
+      },
+      "valid": false,
+      "error_message": "region, language and mode do not apply when reusing an OCR capture_id."
+    },
+    {
+      "index": 60,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click_ocr",
+        "window_id": "w"
+      },
+      "valid": false,
+      "error_message": "text is required for this operation."
+    },
+    {
+      "index": 61,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click_ocr",
+        "window_id": "w",
+        "text": "   "
+      },
+      "valid": false,
+      "error_message": "click_ocr requires non-empty text."
+    },
+    {
+      "index": 62,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click_ocr",
+        "ref": "@r",
+        "text": "OK"
+      },
+      "valid": false,
+      "error_message": "window_id is required for this operation."
+    },
+    {
+      "index": 63,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click",
+        "ref": "@r",
+        "index": 0
+      },
+      "valid": false,
+      "error_message": "exact, index, language, region and mode on desktop_act apply only to click_ocr."
+    },
+    {
+      "index": 64,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click",
+        "ref": "@r",
+        "language": "en-US"
+      },
+      "valid": false,
+      "error_message": "exact, index, language, region and mode on desktop_act apply only to click_ocr."
+    },
+    {
+      "index": 65,
+      "tool": "desktop_act",
+      "args": {
+        "action": "paste",
+        "ref": "@edit1",
+        "text": "Hello World",
+        "html": "<b>Hello</b> World"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 66,
+      "tool": "desktop_act",
+      "args": {
+        "action": "paste",
+        "window_id": "w",
+        "text": "Canvas paste"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 67,
+      "tool": "desktop_act",
+      "args": {
+        "action": "paste",
+        "text": "no target"
+      },
+      "valid": false,
+      "error_message": "paste requires ref or window_id."
+    },
+    {
+      "index": 68,
+      "tool": "desktop_act",
+      "args": {
+        "action": "paste",
+        "ref": "@edit1"
+      },
+      "valid": false,
+      "error_message": "text is required for this operation."
+    },
+    {
+      "index": 69,
+      "tool": "desktop_act",
+      "args": {
+        "action": "paste",
+        "ref": "@edit1",
+        "text": "bad\u0000null"
+      },
+      "valid": false,
+      "error_message": "paste text/html cannot contain embedded NUL."
+    },
+    {
+      "index": 70,
+      "tool": "desktop_act",
+      "args": {
+        "action": "paste",
+        "ref": "@edit1",
+        "text": "ok",
+        "html": "bad\u0000html"
+      },
+      "valid": false,
+      "error_message": "paste text/html cannot contain embedded NUL."
+    },
+    {
+      "index": 71,
+      "tool": "desktop_act",
+      "args": {
+        "action": "type_text",
+        "ref": "@edit1",
+        "text": "hi",
+        "html": "<b>nope</b>"
+      },
+      "valid": false,
+      "error_message": "html on desktop_act applies only to paste."
+    },
+    {
+      "index": 72,
+      "tool": "desktop_act",
+      "args": {
+        "action": "select_text",
+        "ref": "@doc1",
+        "text": "target phrase",
+        "prefix": "before ",
+        "suffix": " after"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 73,
+      "tool": "desktop_act",
+      "args": {
+        "action": "select_text",
+        "window_id": "w",
+        "text": "needs ref"
+      },
+      "valid": false,
+      "error_message": "ref is required for this operation."
+    },
+    {
+      "index": 74,
+      "tool": "desktop_act",
+      "args": {
+        "action": "select_text",
+        "ref": "@doc1",
+        "text": ""
+      },
+      "valid": false,
+      "error_message": "select_text requires non-empty text."
+    },
+    {
+      "index": 75,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click",
+        "ref": "@doc1",
+        "prefix": "nope"
+      },
+      "valid": false,
+      "error_message": "prefix and suffix on desktop_act apply only to select_text."
+    },
+    {
+      "index": 76,
+      "tool": "desktop_act",
+      "args": {
+        "action": "paste",
+        "ref": "@doc1",
+        "text": "ok",
+        "suffix": "nope"
+      },
+      "valid": false,
+      "error_message": "prefix and suffix on desktop_act apply only to select_text."
+    },
+    {
+      "index": 77,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click",
+        "ref": "@btn",
+        "background": true
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 78,
+      "tool": "desktop_act",
+      "args": {
+        "action": "set_value",
+        "ref": "@inp",
+        "text": "silent",
+        "background": true
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 79,
+      "tool": "desktop_act",
+      "args": {
+        "action": "toggle",
+        "ref": "@chk",
+        "background": true
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 80,
+      "tool": "desktop_act",
+      "args": {
+        "action": "scroll",
+        "ref": "@list",
+        "direction": "down",
+        "background": true
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 81,
+      "tool": "desktop_act",
+      "args": {
+        "action": "right_click",
+        "ref": "@btn",
+        "background": true
+      },
+      "valid": false,
+      "error_message": "background=true applies only to semantic UIA ref actions."
+    },
+    {
+      "index": 82,
+      "tool": "desktop_act",
+      "args": {
+        "action": "type_text",
+        "ref": "@inp",
+        "text": "hi",
+        "background": true
+      },
+      "valid": false,
+      "error_message": "background=true applies only to semantic UIA ref actions."
+    },
+    {
+      "index": 83,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click",
+        "ref": "@btn",
+        "button": "right",
+        "background": true
+      },
+      "valid": false,
+      "error_message": "Modifiers, non-left mouse buttons and multi-clicks require physical input; omit background=true."
+    },
+    {
+      "index": 84,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click",
+        "ref": "@btn",
+        "modifiers": [
+          "ctrl"
+        ],
+        "background": true
+      },
+      "valid": false,
+      "error_message": "Modifiers, non-left mouse buttons and multi-clicks require physical input; omit background=true."
+    },
+    {
+      "index": 85,
+      "tool": "desktop_act",
+      "args": {
+        "action": "click",
+        "ref": "@btn",
+        "count": 2,
+        "background": true
+      },
+      "valid": false,
+      "error_message": "Modifiers, non-left mouse buttons and multi-clicks require physical input; omit background=true."
+    },
+    {
+      "index": 86,
+      "tool": "desktop_observe",
+      "args": {
+        "window_id": "w",
+        "format": "tree",
+        "depth": 4
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 87,
+      "tool": "desktop_observe",
+      "args": {
+        "window_id": "w",
+        "format": "items"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 88,
+      "tool": "desktop_observe",
+      "args": {
+        "window_id": "w",
+        "format": "xml"
+      },
+      "valid": false,
+      "error_message": "arguments.format is not a supported value."
+    },
+    {
+      "index": 89,
+      "tool": "desktop_capture",
+      "args": {
+        "window_id": "w",
+        "annotate": true,
+        "max_marks": 25
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 90,
+      "tool": "desktop_capture",
+      "args": {
+        "display_id": "\\\\.\\DISPLAY1",
+        "annotate": true
+      },
+      "valid": false,
+      "error_message": "Annotated Set-of-Marks capture requires window_id."
+    },
+    {
+      "index": 91,
+      "tool": "desktop_capture",
+      "args": {
+        "window_id": "w",
+        "display_id": "\\\\.\\DISPLAY1"
+      },
+      "valid": false,
+      "error_message": "Capture needs exactly one window_id or display_id."
+    },
+    {
+      "index": 92,
+      "tool": "desktop_capture",
+      "args": {},
+      "valid": false,
+      "error_message": "Capture needs exactly one window_id or display_id."
+    },
+    {
+      "index": 93,
+      "tool": "desktop_capture",
+      "args": {
+        "display_id": "\\\\.\\DISPLAY1",
+        "mode": "screen"
+      },
+      "valid": false,
+      "error_message": "display_id already selects display capture; omit mode."
+    },
+    {
+      "index": 94,
+      "tool": "desktop_capture",
+      "args": {
+        "window_id": "w",
+        "annotate": true,
+        "include_ocr": true,
+        "language": "auto",
+        "max_marks": 40
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 95,
+      "tool": "desktop_capture",
+      "args": {
+        "window_id": "w",
+        "include_ocr": true
+      },
+      "valid": false,
+      "error_message": "include_ocr requires annotate=true."
+    },
+    {
+      "index": 96,
+      "tool": "desktop_capture",
+      "args": {
+        "window_id": "w",
+        "language": "en-US"
+      },
+      "valid": false,
+      "error_message": "language on desktop_capture requires include_ocr=true."
+    },
+    {
+      "index": 97,
+      "tool": "desktop_query",
+      "args": {
+        "operation": "ocr_wait",
+        "window_id": "w",
+        "text": "Ready",
+        "exact": false,
+        "language": "auto"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 98,
+      "tool": "desktop_query",
+      "args": {
+        "operation": "text_wait",
+        "window_id": "w",
+        "text": "Ready",
+        "source": "ocr"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 99,
+      "tool": "desktop_query",
+      "args": {
+        "operation": "ocr_wait",
+        "text": "Ready"
+      },
+      "valid": false,
+      "error_message": "ocr_wait needs window_id or root_ref."
+    },
+    {
+      "index": 100,
+      "tool": "desktop_query",
+      "args": {
+        "operation": "get",
+        "ref": "@r",
+        "source": "ocr"
+      },
+      "valid": false,
+      "error_message": "source, mode, language and region on desktop_query apply only to text_wait or ocr_wait."
+    },
+    {
+      "index": 101,
+      "tool": "desktop_query",
+      "args": {
+        "operation": "notification_wait",
+        "limit": 81
+      },
+      "valid": false,
+      "error_message": "Notification limit cannot exceed 80."
+    },
+    {
+      "index": 102,
+      "tool": "desktop_query",
+      "args": {
+        "operation": "notification_wait",
+        "new_only": true,
+        "present": false
+      },
+      "valid": false,
+      "error_message": "new_only waits for an arrival; omit present=false."
+    },
+    {
+      "index": 103,
+      "tool": "desktop_system",
+      "args": {
+        "operation": "launch",
+        "app": "test\u0000.exe"
+      },
+      "valid": false,
+      "error_message": "Launch executable and arguments cannot contain NUL."
+    },
+    {
+      "index": 104,
+      "tool": "desktop_system",
+      "args": {
+        "operation": "launch",
+        "app": "browser.exe",
+        "args": [
+          "--headless"
+        ],
+        "activate": true
+      },
+      "valid": false,
+      "error_message": "A headless app cannot request foreground activation."
+    },
+    {
+      "index": 105,
+      "tool": "desktop_system",
+      "args": {
+        "operation": "launch",
+        "app": "app.exe",
+        "env": {
+          "PATH": "a",
+          "path": "b"
+        }
+      },
+      "valid": false,
+      "error_message": "Environment variable names must be unique ignoring case."
+    },
+    {
+      "index": 106,
+      "tool": "desktop_system",
+      "args": {
+        "operation": "launch",
+        "app": "chrome.exe",
+        "cdp": true,
+        "profile_dir": "C:\\temp\\p",
+        "attach": true
+      },
+      "valid": false,
+      "error_message": "CDP needs an explicit empty profile_dir and a fresh launch."
+    },
+    {
+      "index": 107,
+      "tool": "desktop_system",
+      "args": {
+        "operation": "launch",
+        "app": "chrome.exe",
+        "cdp": true,
+        "profile_dir": "C:\\temp\\p",
+        "args": [
+          "--remote-debugging-port=9222"
+        ]
+      },
+      "valid": false,
+      "error_message": "Use the dedicated CDP fields instead of conflicting browser flags."
+    },
+    {
+      "index": 108,
+      "tool": "desktop_system",
+      "args": {
+        "operation": "snap_left",
+        "window_id": "w"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 109,
+      "tool": "desktop_system",
+      "args": {
+        "operation": "snap_right",
+        "window_id": "w",
+        "display_id": "\\\\.\\DISPLAY1"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 110,
+      "tool": "desktop_system",
+      "args": {
+        "operation": "center_window",
+        "window_id": "w",
+        "width": 900,
+        "height": 650
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 111,
+      "tool": "desktop_system",
+      "args": {
+        "operation": "set_topmost",
+        "window_id": "w",
+        "topmost": true
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 112,
+      "tool": "desktop_system",
+      "args": {
+        "operation": "set_topmost",
+        "window_id": "w"
+      },
+      "valid": false,
+      "error_message": "topmost is required for this operation."
+    },
+    {
+      "index": 113,
+      "tool": "desktop_system",
+      "args": {
+        "operation": "snap_left",
+        "window_id": "w",
+        "topmost": true
+      },
+      "valid": false,
+      "error_message": "topmost applies only to set_topmost."
+    },
+    {
+      "index": 114,
+      "tool": "desktop_system",
+      "args": {
+        "operation": "clipboard_set",
+        "text": "a",
+        "image_path": "C:\\a.png"
+      },
+      "valid": false,
+      "error_message": "clipboard_set needs exactly one of text, image_path or file_paths."
+    },
+    {
+      "index": 115,
+      "tool": "desktop_system",
+      "args": {
+        "operation": "clipboard_set",
+        "text": "bad\u0000nul"
+      },
+      "valid": false,
+      "error_message": "Clipboard Unicode text cannot contain embedded NUL."
+    },
+    {
+      "index": 116,
+      "tool": "desktop_context",
+      "args": {
+        "operation": "reconcile",
+        "recovery_note": "  "
+      },
+      "valid": false,
+      "error_message": "Reconciliation needs a recovery_note after reading current UI."
+    },
+    {
+      "index": 117,
+      "tool": "desktop_context",
+      "args": {
+        "operation": "read",
+        "goal": "nope"
+      },
+      "valid": false,
+      "error_message": "Task note fields require operation=update."
+    },
+    {
+      "index": 118,
+      "tool": "desktop_context",
+      "args": {
+        "operation": "update",
+        "recovery_note": "nope"
+      },
+      "valid": false,
+      "error_message": "recovery_note requires operation=reconcile."
+    },
+    {
+      "index": 119,
+      "tool": "desktop_context",
+      "args": {
+        "operation": "update",
+        "goal": "ship rust"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 120,
+      "tool": "browser_session",
+      "args": {
+        "operation": "start"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 121,
+      "tool": "browser_session",
+      "args": {
+        "operation": "start",
+        "connection": "existing",
+        "browser": "chrome"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 122,
+      "tool": "browser_session",
+      "args": {
+        "operation": "start",
+        "headless": true
+      },
+      "valid": false,
+      "error_message": "Existing mode uses the running Chrome. Choose connection:isolated explicitly for headless, Edge or a named work profile."
+    },
+    {
+      "index": 123,
+      "tool": "browser_session",
+      "args": {
+        "operation": "start",
+        "profile": "work"
+      },
+      "valid": false,
+      "error_message": "Existing mode uses the running Chrome. Choose connection:isolated explicitly for headless, Edge or a named work profile."
+    },
+    {
+      "index": 124,
+      "tool": "browser_session",
+      "args": {
+        "operation": "start",
+        "browser": "edge"
+      },
+      "valid": false,
+      "error_message": "Existing mode uses the running Chrome. Choose connection:isolated explicitly for headless, Edge or a named work profile."
+    },
+    {
+      "index": 125,
+      "tool": "browser_session",
+      "args": {
+        "operation": "start",
+        "connection": "isolated",
+        "headless": true
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 126,
+      "tool": "browser_session",
+      "args": {
+        "operation": "start",
+        "connection": "isolated",
+        "profile": "work"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 127,
+      "tool": "browser_session",
+      "args": {
+        "operation": "start",
+        "connection": "isolated",
+        "browser": "edge"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 128,
+      "tool": "browser_session",
+      "args": {
+        "operation": "info",
+        "connection": "existing"
+      },
+      "valid": false,
+      "error_message": "connection applies only to start."
+    },
+    {
+      "index": 129,
+      "tool": "browser_session",
+      "args": {
+        "operation": "info",
+        "browser": "chrome"
+      },
+      "valid": false,
+      "error_message": "Browser/headless apply only to start."
+    },
+    {
+      "index": 130,
+      "tool": "browser_session",
+      "args": {
+        "operation": "start",
+        "connection": "isolated",
+        "browser": "chrome",
+        "profile": "work-test_1"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 131,
+      "tool": "browser_session",
+      "args": {
+        "operation": "list_profiles"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 132,
+      "tool": "browser_session",
+      "args": {
+        "operation": "clear_profile",
+        "profile": "work-test_1"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 133,
+      "tool": "browser_session",
+      "args": {
+        "operation": "handoff",
+        "reason": "2FA login"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 134,
+      "tool": "browser_session",
+      "args": {
+        "operation": "resume_handoff"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 135,
+      "tool": "browser_session",
+      "args": {
+        "operation": "start",
+        "connection": "isolated",
+        "profile": "../escape"
+      },
+      "valid": false,
+      "error_message": "arguments.profile has an invalid format."
+    },
+    {
+      "index": 136,
+      "tool": "browser_session",
+      "args": {
+        "operation": "start",
+        "connection": "isolated",
+        "profile": "C:/personal"
+      },
+      "valid": false,
+      "error_message": "arguments.profile has an invalid format."
+    },
+    {
+      "index": 137,
+      "tool": "browser_session",
+      "args": {
+        "operation": "clear_profile"
+      },
+      "valid": false,
+      "error_message": "profile is required."
+    },
+    {
+      "index": 138,
+      "tool": "browser_session",
+      "args": {
+        "operation": "info",
+        "profile": "work"
+      },
+      "valid": false,
+      "error_message": "profile applies only to start or clear_profile."
+    },
+    {
+      "index": 139,
+      "tool": "browser_session",
+      "args": {
+        "operation": "start",
+        "connection": "isolated",
+        "reason": "nope"
+      },
+      "valid": false,
+      "error_message": "reason applies only to handoff."
+    },
+    {
+      "index": 140,
+      "tool": "browser_session",
+      "args": {
+        "operation": "list_chrome_profiles"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 141,
+      "tool": "browser_session",
+      "args": {
+        "operation": "start",
+        "chrome_profile": "Profile 1"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 142,
+      "tool": "browser_session",
+      "args": {
+        "operation": "start",
+        "connection": "existing",
+        "chrome_profile": "user@example.com"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 143,
+      "tool": "browser_session",
+      "args": {
+        "operation": "start",
+        "connection": "isolated",
+        "chrome_profile": "Profile 1"
+      },
+      "valid": false,
+      "error_message": "chrome_profile applies only to start in existing Chrome mode."
+    },
+    {
+      "index": 144,
+      "tool": "browser_session",
+      "args": {
+        "operation": "info",
+        "chrome_profile": "Profile 1"
+      },
+      "valid": false,
+      "error_message": "chrome_profile applies only to start in existing Chrome mode."
+    },
+    {
+      "index": 145,
+      "tool": "browser_read",
+      "args": {
+        "operation": "text"
+      },
+      "valid": false,
+      "error_message": "arguments.tab_id is required."
+    },
+    {
+      "index": 146,
+      "tool": "browser_read",
+      "args": {
+        "tab_id": "",
+        "operation": "text"
+      },
+      "valid": false,
+      "error_message": "arguments.tab_id is too short."
+    },
+    {
+      "index": 147,
+      "tool": "browser_tabs",
+      "args": {
+        "operation": "navigate",
+        "url": "https://example.com"
+      },
+      "valid": false,
+      "error_message": "tab_id is required."
+    },
+    {
+      "index": 148,
+      "tool": "browser_tabs",
+      "args": {
+        "operation": "reconcile",
+        "tab_id": "t",
+        "recovery_note": " "
+      },
+      "valid": false,
+      "error_message": "A recovery note is required."
+    },
+    {
+      "index": 149,
+      "tool": "browser_tabs",
+      "args": {
+        "operation": "list_user_tabs"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 150,
+      "tool": "browser_tabs",
+      "args": {
+        "operation": "claim_tab",
+        "candidate_id": "utab-1",
+        "expected_url": "https://example.com/doc",
+        "expected_title": "My Doc"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 151,
+      "tool": "browser_tabs",
+      "args": {
+        "operation": "mark_deliverable",
+        "tab_id": "tab-1",
+        "keep_open": true
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 152,
+      "tool": "browser_tabs",
+      "args": {
+        "operation": "list_user_tabs",
+        "tab_id": "tab-1"
+      },
+      "valid": false,
+      "error_message": "new/list/list_user_tabs/claim_tab do not take tab_id."
+    },
+    {
+      "index": 153,
+      "tool": "browser_tabs",
+      "args": {
+        "operation": "claim_tab",
+        "candidate_id": "utab-1",
+        "expected_url": "https://example.com/doc"
+      },
+      "valid": false,
+      "error_message": "expected_title is required."
+    },
+    {
+      "index": 154,
+      "tool": "browser_tabs",
+      "args": {
+        "operation": "info",
+        "tab_id": "tab-1",
+        "keep_open": true
+      },
+      "valid": false,
+      "error_message": "keep_open applies only to new or mark_deliverable."
+    },
+    {
+      "index": 155,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "click",
+        "locator": {}
+      },
+      "valid": false,
+      "error_message": "locator needs exactly one role/test_id/selector/text filter; name applies to role."
+    },
+    {
+      "index": 156,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "click",
+        "locator": {
+          "frame_id": "other"
+        }
+      },
+      "valid": false,
+      "error_message": "locator needs exactly one role/test_id/selector/text filter; name applies to role."
+    },
+    {
+      "index": 157,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "click",
+        "locator": {
+          "role": "button",
+          "selector": "button"
+        }
+      },
+      "valid": false,
+      "error_message": "locator needs exactly one role/test_id/selector/text filter; name applies to role."
+    },
+    {
+      "index": 158,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "click",
+        "locator": {
+          "selector": "button",
+          "name": "Save"
+        }
+      },
+      "valid": false,
+      "error_message": "locator needs exactly one role/test_id/selector/text filter; name applies to role."
+    },
+    {
+      "index": 159,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "click",
+        "locator": {
+          "selector": ""
+        }
+      },
+      "valid": false,
+      "error_message": "arguments.locator.selector is too short."
+    },
+    {
+      "index": 160,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "click",
+        "ref": "bref",
+        "locator": {
+          "selector": "button"
+        }
+      },
+      "valid": false,
+      "error_message": "Choose ref or locator, not both."
+    },
+    {
+      "index": 161,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "click",
+        "locator": {
+          "role": "button",
+          "name": "Save",
+          "exact": true
+        }
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 162,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "click_point",
+        "x": 10,
+        "y": 10
+      },
+      "valid": false,
+      "error_message": "capture_id is required."
+    },
+    {
+      "index": 163,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "click_point",
+        "capture_id": "c",
+        "x": 0,
+        "y": 0
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 164,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "fill",
+        "locator": {
+          "selector": "input"
+        }
+      },
+      "valid": false,
+      "error_message": "text is required."
+    },
+    {
+      "index": 165,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "press",
+        "locator": {
+          "selector": "input"
+        },
+        "key": "Control+V"
+      },
+      "valid": false,
+      "error_message": "Use tab tools; global clipboard/browser shortcuts are excluded."
+    },
+    {
+      "index": 166,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "press",
+        "locator": {
+          "selector": "input"
+        },
+        "key": "Control+L"
+      },
+      "valid": false,
+      "error_message": "Use tab tools; global clipboard/browser shortcuts are excluded."
+    },
+    {
+      "index": 167,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "press",
+        "locator": {
+          "selector": "input"
+        },
+        "key": "Control+Shift+T"
+      },
+      "valid": false,
+      "error_message": "Use tab tools; global clipboard/browser shortcuts are excluded."
+    },
+    {
+      "index": 168,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "press",
+        "locator": {
+          "selector": "input"
+        },
+        "key": "Control+Shift+V"
+      },
+      "valid": false,
+      "error_message": "Use tab tools; global clipboard/browser shortcuts are excluded."
+    },
+    {
+      "index": 169,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "press",
+        "locator": {
+          "selector": "input"
+        },
+        "key": "Alt+Shift+Tab"
+      },
+      "valid": false,
+      "error_message": "Use tab tools; global clipboard/browser shortcuts are excluded."
+    },
+    {
+      "index": 170,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "press",
+        "locator": {
+          "selector": "input"
+        },
+        "key": "Control+F4"
+      },
+      "valid": false,
+      "error_message": "Use tab tools; global clipboard/browser shortcuts are excluded."
+    },
+    {
+      "index": 171,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "press",
+        "locator": {
+          "selector": "input"
+        },
+        "key": "Alt+F4"
+      },
+      "valid": false,
+      "error_message": "Use tab tools; global clipboard/browser shortcuts are excluded."
+    },
+    {
+      "index": 172,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "press",
+        "locator": {
+          "selector": "input"
+        },
+        "key": "Control+Ctrl+A"
+      },
+      "valid": false,
+      "error_message": "Duplicate modifier keys are unsupported."
+    },
+    {
+      "index": 173,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "press",
+        "locator": {
+          "selector": "input"
+        },
+        "key": "Shift+Ctrl+A"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 174,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "press",
+        "locator": {
+          "selector": "input"
+        },
+        "key": "Shift+Enter"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 175,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "right_click",
+        "ref": "b1"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 176,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "clear",
+        "ref": "b1"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 177,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "clear",
+        "ref": "b1",
+        "text": "nope"
+      },
+      "valid": false,
+      "error_message": "text requires fill, type, paste, select_text or click_ocr."
+    },
+    {
+      "index": 178,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "click",
+        "ref": "b1",
+        "button": "middle",
+        "count": 2,
+        "modifiers": [
+          "Control",
+          "Shift"
+        ]
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 179,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "drag_point",
+        "capture_id": "c1",
+        "x": 20,
+        "y": 30,
+        "to_x": 120,
+        "to_y": 160
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 180,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "mouse_wheel",
+        "delta_y": 240
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 181,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "mouse_wheel",
+        "capture_id": "c1",
+        "x": 100,
+        "y": 120,
+        "delta_x": 0,
+        "delta_y": -180
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 182,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "click_mark",
+        "capture_id": "c",
+        "mark": 1,
+        "observe_after": "diff",
+        "settle_ms": 100
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 183,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "click_mark",
+        "capture_id": "c"
+      },
+      "valid": false,
+      "error_message": "mark is required."
+    },
+    {
+      "index": 184,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "click_mark",
+        "capture_id": "c",
+        "mark": 1,
+        "ref": "b1"
+      },
+      "valid": false,
+      "error_message": "click_mark uses capture_id and mark."
+    },
+    {
+      "index": 185,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "click_ocr",
+        "text": "CANVAS RUN",
+        "exact": true,
+        "index": 0,
+        "observe_after": "diff"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 186,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "click_ocr",
+        "capture_id": "c1",
+        "text": "Run",
+        "exact": false
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 187,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "click_ocr",
+        "text": "Run",
+        "ref": "b1"
+      },
+      "valid": false,
+      "error_message": "click_ocr uses text (optional capture_id/exact/index/language), not DOM or coordinate fields."
+    },
+    {
+      "index": 188,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "paste",
+        "ref": "b1",
+        "text": "Rich text",
+        "html": "<strong>Rich</strong> text"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 189,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "select_text",
+        "ref": "b1",
+        "text": "world",
+        "prefix": "hello ",
+        "suffix": "!"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 190,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "paste",
+        "ref": "b1"
+      },
+      "valid": false,
+      "error_message": "text is required."
+    },
+    {
+      "index": 191,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "fill",
+        "ref": "b1",
+        "text": "x",
+        "html": "<b>x</b>"
+      },
+      "valid": false,
+      "error_message": "html on browser_act applies only to paste."
+    },
+    {
+      "index": 192,
+      "tool": "browser_act",
+      "args": {
+        "tab_id": "t",
+        "action": "select_text",
+        "ref": "b1",
+        "text": ""
+      },
+      "valid": false,
+      "error_message": "select_text requires non-empty text."
+    },
+    {
+      "index": 193,
+      "tool": "browser_read",
+      "args": {
+        "tab_id": "t",
+        "operation": "snapshot",
+        "format": "tree",
+        "include_iframes": true,
+        "include_text": false
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 194,
+      "tool": "browser_read",
+      "args": {
+        "tab_id": "t",
+        "operation": "text",
+        "format": "tree"
+      },
+      "valid": false,
+      "error_message": "format on browser_read applies only to operation=snapshot."
+    },
+    {
+      "index": 195,
+      "tool": "browser_read",
+      "args": {
+        "tab_id": "t",
+        "operation": "ocr",
+        "include_iframes": true
+      },
+      "valid": false,
+      "error_message": "include_iframes on browser_read applies only to operation=snapshot."
+    },
+    {
+      "index": 196,
+      "tool": "browser_read",
+      "args": {
+        "tab_id": "t",
+        "operation": "ocr",
+        "language": "auto",
+        "max_marks": 100
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 197,
+      "tool": "browser_wait",
+      "args": {
+        "tab_id": "t",
+        "condition": "ocr_text",
+        "equals": "Loaded",
+        "exact": false,
+        "language": "auto"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 198,
+      "tool": "browser_wait",
+      "args": {
+        "tab_id": "t",
+        "condition": "checked",
+        "equals": "yes",
+        "locator": {
+          "selector": "input"
+        }
+      },
+      "valid": false,
+      "error_message": "equals has the wrong type."
+    },
+    {
+      "index": 199,
+      "tool": "browser_wait",
+      "args": {
+        "tab_id": "t",
+        "condition": "url",
+        "equals": true
+      },
+      "valid": false,
+      "error_message": "equals has the wrong type."
+    },
+    {
+      "index": 200,
+      "tool": "browser_wait",
+      "args": {
+        "tab_id": "t",
+        "condition": "text",
+        "equals": "ready"
+      },
+      "valid": false,
+      "error_message": "This wait needs a target."
+    },
+    {
+      "index": 201,
+      "tool": "browser_wait",
+      "args": {
+        "tab_id": "t",
+        "condition": "url",
+        "equals": "x",
+        "locator": {
+          "selector": "input"
+        }
+      },
+      "valid": false,
+      "error_message": "URL and ocr_text waits do not take an element target."
+    },
+    {
+      "index": 202,
+      "tool": "browser_capture",
+      "args": {
+        "tab_id": "t",
+        "annotate": true,
+        "include_ocr": true,
+        "language": "auto"
+      },
+      "valid": true,
+      "error_message": null
+    },
+    {
+      "index": 203,
+      "tool": "browser_capture",
+      "args": {
+        "tab_id": "t",
+        "include_ocr": true
+      },
+      "valid": false,
+      "error_message": "include_ocr requires annotate=true."
+    },
+    {
+      "index": 204,
+      "tool": "browser_dialog",
+      "args": {
+        "tab_id": "t",
+        "operation": "dismiss",
+        "prompt_text": "text"
+      },
+      "valid": false,
+      "error_message": "prompt_text applies only to accept."
+    },
+    {
+      "index": 205,
+      "tool": "browser_dialog",
+      "args": {
+        "tab_id": "t",
+        "operation": "accept",
+        "prompt_text": "ok"
+      },
+      "valid": true,
+      "error_message": null
+    }
+  ],
+  "tool_result_golden": {
+    "single_capture": {
+      "isError": false,
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":true,\"capture_id\":\"c1\",\"image_index\":0}"
+        },
+        {
+          "type": "image",
+          "data": "fake-image-bytes",
+          "mimeType": "image/png"
+        }
+      ]
+    },
+    "batch_captures": {
+      "isError": false,
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":true,\"results\":[{\"ok\":true,\"data\":{\"image_index\":0}},{\"ok\":true,\"data\":{\"image_index\":1}}]}"
+        },
+        {
+          "type": "image",
+          "data": "first-png",
+          "mimeType": "image/png"
+        },
+        {
+          "type": "image",
+          "data": "second-png",
+          "mimeType": "image/png"
+        }
+      ]
+    },
+    "failed_verification": {
+      "isError": true,
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":false,\"delivery\":\"sent\",\"verification\":\"failed\"}"
+        }
+      ]
+    },
+    "forged_runtime_image_blocked": {
+      "isError": false,
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":true,\"result\":{\"image\":\"fabricated\"},\"emitted\":[{\"image\":\"fabricated-too\"}],\"artifacts\":[{\"image_index\":0}]}"
+        },
+        {
+          "type": "image",
+          "data": "actual-capture",
+          "mimeType": "image/png"
+        }
+      ]
+    },
+    "error_envelope": {
+      "isError": true,
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":false,\"error\":{\"code\":\"USER_STOPPED\",\"message\":\"Escape stopped control.\",\"details\":{\"delivery\":\"not_sent\"}}}"
+        }
+      ]
+    }
+  },
+  "browser_url_golden": [
+    {
+      "input": "about:blank",
+      "ok": true,
+      "normalized": "about:blank"
+    },
+    {
+      "input": "https://example.com",
+      "ok": true,
+      "normalized": "https://example.com/"
+    },
+    {
+      "input": "http://127.0.0.1:8080/test?a=1",
+      "ok": true,
+      "normalized": "http://127.0.0.1:8080/test?a=1"
+    },
+    {
+      "input": "file:///C:/Windows/win.ini",
+      "ok": false,
+      "code": "INVALID_URL",
+      "message": "Only HTTP(S) URLs without embedded credentials and about:blank are supported."
+    },
+    {
+      "input": "javascript:alert(1)",
+      "ok": false,
+      "code": "INVALID_URL",
+      "message": "Only HTTP(S) URLs without embedded credentials and about:blank are supported."
+    },
+    {
+      "input": "data:text/html,test",
+      "ok": false,
+      "code": "INVALID_URL",
+      "message": "Only HTTP(S) URLs without embedded credentials and about:blank are supported."
+    },
+    {
+      "input": "chrome://settings",
+      "ok": false,
+      "code": "INVALID_URL",
+      "message": "Only HTTP(S) URLs without embedded credentials and about:blank are supported."
+    },
+    {
+      "input": "/relative",
+      "ok": false,
+      "code": "INVALID_URL",
+      "message": "Use an absolute HTTP(S) URL or about:blank."
+    },
+    {
+      "input": "https://user:secret@example.com/",
+      "ok": false,
+      "code": "INVALID_URL",
+      "message": "Only HTTP(S) URLs without embedded credentials and about:blank are supported."
+    }
+  ]
+}

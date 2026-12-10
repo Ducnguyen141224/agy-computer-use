@@ -1,0 +1,13 @@
+# Third-party vendored QuickJS-NG C11 engine sources
+crates/agy-quickjs/csrc/quickjs/* linguist-vendored
+crates/agy-quickjs/csrc/quickjs/** linguist-vendored
+
+# Golden JSON parity test fixtures & Cargo lockfiles
+tests-parity/fixtures/* linguist-generated
+tests-parity/fixtures/** linguist-generated
+Cargo.lock linguist-generated
+**/Cargo.lock linguist-generated
+
+# Pure C ABI header (avoid C++ heuristic from `#ifdef __cplusplus`)
+ffi/agy_desktop.h linguist-language=C
+

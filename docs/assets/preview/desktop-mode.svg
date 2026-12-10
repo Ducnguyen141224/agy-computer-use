@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 270" width="420" height="270" fill="none">
+  <defs>
+    <linearGradient id="bg1" x1="0" y1="0" x2="420" y2="270" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B1526"/>
+      <stop offset="100%" stop-color="#11223D"/>
+    </linearGradient>
+    <linearGradient id="pill1" x1="110" y1="10" x2="310" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2CA4FF"/>
+      <stop offset="100%" stop-color="#0D6CD9"/>
+    </linearGradient>
+    <radialGradient id="halo1" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#31A8FF" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#31A8FF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="2" y="2" width="416" height="266" rx="14" fill="url(#bg1)" stroke="#31A8FF" stroke-width="3.5"/>
+  <rect x="7" y="7" width="406" height="256" rx="10" stroke="#31A8FF" stroke-opacity="0.28" stroke-width="4"/>
+  <rect x="106" y="12" width="208" height="24" rx="12" fill="url(#pill1)" stroke="#9CDCFE" stroke-width="1"/>
+  <text x="210" y="28" fill="#FFFFFF" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="600" text-anchor="middle">AGY đang bấm Equals  ·  ESC để dừng</text>
+
+  <rect x="118" y="54" width="184" height="190" rx="10" fill="#182438" stroke="#334155" stroke-width="1.5"/>
+  <text x="132" y="73" fill="#94A3B8" font-family="Segoe UI, Arial, sans-serif" font-size="10">Calculator</text>
+  <text x="288" y="96" fill="#94A3B8" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="end">4 × 9 =</text>
+  <text x="288" y="122" fill="#F8FAFC" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" text-anchor="end">36</text>
+
+  <g fill="#24344D" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="middle">
+    <rect x="130" y="138" width="36" height="28" rx="5"/><text x="148" y="156" fill="#E2E8F0">7</text>
+    <rect x="172" y="138" width="36" height="28" rx="5"/><text x="190" y="156" fill="#E2E8F0">8</text>
+    <rect x="214" y="138" width="36" height="28" rx="5"/><text x="232" y="156" fill="#E2E8F0">9</text>
+    <rect x="256" y="138" width="34" height="28" rx="5"/><text x="273" y="156" fill="#7DD3FC">×</text>
+
+    <rect x="130" y="172" width="36" height="28" rx="5"/><text x="148" y="190" fill="#E2E8F0">4</text>
+    <rect x="172" y="172" width="36" height="28" rx="5"/><text x="190" y="190" fill="#E2E8F0">5</text>
+    <rect x="214" y="172" width="36" height="28" rx="5"/><text x="232" y="190" fill="#E2E8F0">6</text>
+    <rect x="256" y="172" width="34" height="28" rx="5"/><text x="273" y="190" fill="#7DD3FC">−</text>
+
+    <rect x="130" y="206" width="120" height="28" rx="5"/><text x="190" y="224" fill="#E2E8F0">0</text>
+  </g>
+
+  <rect x="254" y="204" width="38" height="32" rx="6" fill="#0EA5E9" stroke="#31A8FF" stroke-width="2"/>
+  <text x="273" y="225" fill="#FFFFFF" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" text-anchor="middle">=</text>
+
+  <path d="M84 196 Q 178 176 273 220" stroke="#31A8FF" stroke-width="1.6" stroke-dasharray="4 3" opacity="0.75"/>
+  <circle cx="275" cy="222" r="24" fill="url(#halo1)"/>
+  <circle cx="275" cy="222" r="14" stroke="#31A8FF" stroke-width="1.8" opacity="0.9"/>
+  <path d="M273 218L273 238L278 233L282 241L286 239L282 231L289 231L273 218Z" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.6" stroke-linejoin="round"/>
+</svg>

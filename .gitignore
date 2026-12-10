@@ -1,0 +1,13 @@
+/target/
+/target*/
+target/
+target*/
+/plugin/
+/ffi/bin/
+/antigravity.mcp.json
+tests-parity/**/bin/
+tests-parity/**/obj/
+node_modules/
+*.pdb
+
+

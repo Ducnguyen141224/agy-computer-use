@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <title>AGY Computer Use</title>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0;
+      width: 290px;
+      padding: 14px 16px;
+      font: 13px/1.45 "Segoe UI", system-ui, sans-serif;
+      background: #0b1220;
+      color: #e6eefc;
+    }
+    .head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+    .head img { width: 26px; height: 26px; border-radius: 6px; }
+    .title { font-weight: 600; font-size: 14px; color: #ffffff; }
+    .sub { font-size: 11px; color: #8da4c8; }
+    .card {
+      background: #121d33;
+      border: 1px solid #1f3358;
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+    .row { display: flex; justify-content: space-between; align-items: center; margin: 4px 0; font-size: 12px; }
+    .label { color: #92a8cc; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-weight: 600; padding: 2px 8px; border-radius: 999px; font-size: 11px;
+    }
+    .ok { background: rgba(49, 168, 255, 0.18); color: #5cc0ff; border: 1px solid rgba(49, 168, 255, 0.4); }
+    .off { background: rgba(255, 176, 32, 0.14); color: #ffc45c; border: 1px solid rgba(255, 176, 32, 0.35); }
+    .group-pill {
+      background: #1a73e8; color: #fff; font-weight: 600; font-size: 11px;
+      padding: 1px 7px; border-radius: 5px;
+    }
+    button {
+      width: 100%; border: 1px solid #2b6cb0; background: #164e8a; color: #fff;
+      font-weight: 600; font-size: 12px; padding: 7px 10px; border-radius: 8px; cursor: pointer;
+    }
+    button:hover { background: #1d63ad; }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <img src="icons/icon48.png" alt="AGY">
+    <div>
+      <div class="title">AGY Computer Use</div>
+      <div class="sub">Zero-Prompt Chrome Bridge</div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="row">
+      <span class="label">Trạng thái</span>
+      <span id="status" class="badge off">Đang kiểm tra...</span>
+    </div>
+    <div class="row">
+      <span class="label">Nhóm tab công việc</span>
+      <span class="group-pill" id="groupName">Antigravity</span>
+    </div>
+    <div class="row">
+      <span class="label">Tab đang điều khiển</span>
+      <strong id="tabCount">0</strong>
+    </div>
+    <div class="row" id="emailRow" style="display:none">
+      <span class="label">Tài khoản</span>
+      <span id="emailVal" style="max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+    </div>
+  </div>
+  <button id="reconnectBtn" type="button">Kết nối lại ngay</button>
+  <script src="popup.js"></script>
+</body>
+</html>

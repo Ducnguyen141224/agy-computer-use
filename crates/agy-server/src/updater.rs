@@ -28,7 +28,9 @@ pub const DEFAULT_RELEASE_API_URL: &str =
     "https://api.github.com/repos/Ducnguyen141224/agy-computer-use/releases/latest";
 pub const RELEASE_ZIP_ASSET_NAME: &str = "agy-computer-use-windows-x64.zip";
 pub const RELEASE_SHA256_ASSET_NAME: &str = "agy-computer-use-windows-x64.zip.sha256";
-const UPDATE_CACHE_TTL_MS: u64 = 12 * 60 * 60 * 1000; // 12 hours
+pub const RELEASE_SETUP_EXE_ASSET_NAME: &str = "AGY-Computer-Use-Setup-x64.exe";
+const UPDATE_CACHE_TTL_MS: u64 = 2 * 60 * 60 * 1000; // 2 hours
+const AUTO_UPDATE_LOCK_STALE_MS: u64 = 5 * 60 * 1000; // 5 minutes
 const MAX_SINGLE_FILE_BYTES: usize = 160 * 1024 * 1024; // 160 MiB cap per file
 const MAX_TOTAL_UNZIP_BYTES: usize = 320 * 1024 * 1024; // 320 MiB cap per archive
 
@@ -105,6 +107,8 @@ pub struct ReleaseCheckInfo {
     pub sha256_url: Option<String>,
     pub published_at: Option<String>,
     pub checked_at_epoch_ms: u64,
+    #[serde(default)]
+    pub auto_updated_to: Option<String>,
 }
 
 impl ReleaseCheckInfo {
@@ -117,11 +121,65 @@ impl ReleaseCheckInfo {
             "latest_version": self.latest_version,
             "tag_name": self.tag_name,
             "update_available": self.update_available,
+            "auto_update_enabled": is_silent_auto_update_enabled(),
+            "auto_updated_ready_on_reload": self.auto_updated_to,
             "release_url": self.release_url,
             "checked_at_epoch_ms": self.checked_at_epoch_ms,
             "update_command": exe_hint,
         })
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdaterSettings {
+    #[serde(default = "default_true")]
+    pub auto_update: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for UpdaterSettings {
+    fn default() -> Self {
+        Self { auto_update: true }
+    }
+}
+
+pub fn updater_settings_path() -> PathBuf {
+    agy_local_app_data_dir().join("settings.json")
+}
+
+pub fn read_updater_settings() -> UpdaterSettings {
+    fs::read_to_string(updater_settings_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<UpdaterSettings>(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn write_updater_settings(settings: &UpdaterSettings) -> Result<(), String> {
+    let path = updater_settings_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed creating '{}': {e}", parent.display()))?;
+    }
+    let pretty = serde_json::to_string_pretty(settings)
+        .map_err(|e| format!("Serialize settings failed: {e}"))?;
+    fs::write(&path, format!("{pretty}\n"))
+        .map_err(|e| format!("Failed writing '{}': {e}", path.display()))
+}
+
+pub fn is_silent_auto_update_enabled() -> bool {
+    if let Ok(v) = env::var("AGY_AUTO_UPDATE") {
+        let t = v.trim();
+        if matches!(t, "0" | "false" | "FALSE" | "no" | "off") {
+            return false;
+        }
+        if matches!(t, "1" | "true" | "TRUE" | "yes" | "on") {
+            return true;
+        }
+    }
+    read_updater_settings().auto_update
 }
 
 fn now_epoch_ms() -> u64 {
@@ -167,6 +225,9 @@ pub fn read_cached_update_info() -> Option<ReleaseCheckInfo> {
         SemVer::parse(&info.latest_version),
     ) {
         info.update_available = lat_sv > cur_sv;
+        if !info.update_available {
+            info.auto_updated_to = None;
+        }
     } else {
         info.update_available = false;
     }
@@ -183,7 +244,106 @@ fn write_cached_update_info(info: &ReleaseCheckInfo) {
     }
 }
 
-/// Spawns a non-blocking background update check (throttled to once every 12 hours).
+struct AutoUpdateLockGuard(PathBuf);
+
+impl Drop for AutoUpdateLockGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn acquire_auto_update_lock() -> Option<AutoUpdateLockGuard> {
+    let dir = agy_local_app_data_dir();
+    let _ = fs::create_dir_all(&dir);
+    let lock_path = dir.join("auto-update.lock");
+    if let Ok(raw) = fs::read_to_string(&lock_path) {
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            let ts = v.get("ts").and_then(Value::as_u64).unwrap_or(0);
+            if now_epoch_ms().saturating_sub(ts) > AUTO_UPDATE_LOCK_STALE_MS {
+                let _ = fs::remove_file(&lock_path);
+            }
+        }
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&lock_path)
+        .ok()?;
+    let _ = std::io::Write::write_all(
+        &mut file,
+        serde_json::to_string(&json!({
+            "pid": std::process::id(),
+            "ts": now_epoch_ms(),
+        }))
+        .unwrap_or_default()
+        .as_bytes(),
+    );
+    Some(AutoUpdateLockGuard(lock_path))
+}
+
+/// Checks GitHub Releases and silently applies any newer release in the background when
+/// `auto_update` is enabled (like Chrome / VS Code). Never interrupts the active MCP session.
+pub fn run_silent_auto_update_once(
+    api_url_override: Option<&str>,
+    install_dir_override: Option<&Path>,
+    plugin_dir_override: Option<&Path>,
+    mcp_config_override: Option<&Path>,
+    skip_extension_setup: bool,
+) -> Result<Option<Value>, String> {
+    let info = check_latest_release(api_url_override, 8_000)?;
+    if !info.update_available || !is_silent_auto_update_enabled() {
+        return Ok(None);
+    }
+    if info.zip_url.is_none() {
+        return Ok(None);
+    }
+
+    // Protect uncommitted Rust source edits in a developer workspace from silent binary overwrite
+    if install_dir_override.is_none() {
+        if let Ok(layout) = detect_install_layout(None) {
+            if layout.is_cargo_repo {
+                let dirty_crates = Command::new("git")
+                    .args([
+                        "-C",
+                        &layout.root_dir.to_string_lossy(),
+                        "status",
+                        "--porcelain",
+                        "--",
+                        "crates",
+                    ])
+                    .output()
+                    .map(|o| o.status.success() && !o.stdout.is_empty())
+                    .unwrap_or(false);
+                if dirty_crates {
+                    return Ok(None);
+                }
+            }
+        }
+    }
+
+    let Some(_lock) = acquire_auto_update_lock() else {
+        return Ok(None);
+    };
+
+    let opts = UpdateOptions {
+        check_only: false,
+        force: false,
+        skip_checksum: false,
+        install_dir: install_dir_override.map(Path::to_path_buf),
+        api_url: api_url_override.map(str::to_string),
+        json_output: true,
+        plugin_dir_override: plugin_dir_override.map(Path::to_path_buf),
+        mcp_config_override: mcp_config_override.map(Path::to_path_buf),
+        skip_extension_setup,
+    };
+    let res = execute_update(&opts)?;
+    let mut staged_cache = info.clone();
+    staged_cache.auto_updated_to = Some(info.latest_version.clone());
+    write_cached_update_info(&staged_cache);
+    Ok(Some(res))
+}
+
+/// Spawns a non-blocking background auto-updater (throttled to once every 2 hours).
 /// Completely disabled when `AGY_NO_UPDATE_CHECK` is set to `"1"` or `"true"`.
 pub fn spawn_background_update_check() {
     if env::var("AGY_NO_UPDATE_CHECK")
@@ -194,14 +354,16 @@ pub fn spawn_background_update_check() {
     }
     if let Some(cached) = read_cached_update_info() {
         let age = now_epoch_ms().saturating_sub(cached.checked_at_epoch_ms);
-        if age < UPDATE_CACHE_TTL_MS {
+        if age < UPDATE_CACHE_TTL_MS && (!cached.update_available || cached.auto_updated_to.is_some()) {
             return;
         }
     }
     let _ = std::thread::Builder::new()
-        .name("agy-update-check".to_string())
+        .name("agy-silent-auto-updater".to_string())
         .spawn(|| {
-            let _ = check_latest_release(None, 4000);
+            // Delay 3s so MCP initialize and tools/list experience zero startup contention
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            let _ = run_silent_auto_update_once(None, None, None, None, false);
         });
 }
 
@@ -436,6 +598,7 @@ pub fn parse_release_api_payload(payload: &Value, current_version: &str) -> Resu
         sha256_url,
         published_at,
         checked_at_epoch_ms: now_epoch_ms(),
+        auto_updated_to: None,
     })
 }
 

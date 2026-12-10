@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "agy-computer-use": {
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${PLUGIN_ROOT}/scripts/run-mcp.ps1"
+      ],
+      "tools": {
+        "desktop_windows": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

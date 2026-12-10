@@ -1,9 +1,9 @@
 [package]
 name = "agy-win-core"
-version = "1.3.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Pure-Rust Windows UIA3 Accessibility, Window/Shell Management, Input, Clipboard, and Notification engine for AGY Computer Use"
-license = "MIT"
+license.workspace = true
 
 [dependencies]
 agy-protocol = { path = "../agy-protocol" }

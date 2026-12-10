@@ -6,6 +6,7 @@ pub mod cli;
 pub mod controller;
 pub mod mcp_stdio;
 pub mod pipe_daemon;
+pub mod updater;
 
 pub use controller::{DesktopController, LazyHostBridge};
 pub use mcp_stdio::{run_mcp_stdio_server, serve_mcp_streams};

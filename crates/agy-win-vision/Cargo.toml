@@ -1,9 +1,9 @@
 [package]
 name = "agy-win-vision"
-version = "1.3.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Pure-Rust Direct3D11 + Windows.Graphics.Capture engine, in-RAM Windows.Media.Ocr scanner, Hybrid Set-of-Marks annotator, low-level ESC/mouse safety hooks, and 180-240Hz UpdateLayeredWindow visual overlays"
-license = "MIT"
+license.workspace = true
 
 [dependencies]
 agy-protocol = { path = "../agy-protocol" }

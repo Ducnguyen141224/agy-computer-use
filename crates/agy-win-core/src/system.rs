@@ -553,7 +553,7 @@ impl DesktopEngine {
         let cur_pid = current_pid();
         let mut map = Map::new();
         map.insert("platform".to_string(), json!("windows"));
-        map.insert("version".to_string(), json!("1.3.0"));
+        map.insert("version".to_string(), json!(env!("CARGO_PKG_VERSION")));
         map.insert("os_build".to_string(), json!(os_version_string()));
         map.insert(
             "interactive_desktop".to_string(),

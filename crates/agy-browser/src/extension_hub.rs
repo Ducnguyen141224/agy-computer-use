@@ -114,9 +114,9 @@ impl ExtensionPeer {
         let instance_id = str_field("instanceId", "");
         let extension_id = str_field("extensionId", "");
         let version = {
-            let v = str_field("version", "1.3.0");
+            let v = str_field("version", env!("CARGO_PKG_VERSION"));
             if v.is_empty() {
-                "1.3.0".to_string()
+                env!("CARGO_PKG_VERSION").to_string()
             } else {
                 v
             }
@@ -1843,11 +1843,21 @@ async fn handle_http_control(
                 "ok": true,
                 "pid": std::process::id(),
                 "port": port,
+                "hubVersion": env!("CARGO_PKG_VERSION"),
                 "extensionCount": alive.len(),
                 "profiles": alive
             }),
         )
         .await;
+        return;
+    }
+
+    if parsed.method == "POST" && pathname == "/shutdown" {
+        write_http_json(stream, 200, &json!({ "ok": true, "shuttingDown": true })).await;
+        tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            std::process::exit(0);
+        });
         return;
     }
 
@@ -2288,11 +2298,41 @@ pub async fn read_alive_hub_state() -> Option<HubInfo> {
 }
 
 /// Ensures the persistent local `ExtensionRelayHub` daemon is running (reusing an existing alive daemon
-/// or spawning `<current_exe> --extension-hub-daemon` detached).
+/// of the same binary version, or seamlessly rolling forward to `<current_exe> --extension-hub-daemon`).
 pub async fn ensure_extension_hub() -> AgyResult<HubInfo> {
     let _ = ensure_native_messaging_host_registered(false, None);
     if let Some(existing) = read_alive_hub_state().await {
-        return Ok(existing);
+        let running_ver = existing
+            .health
+            .as_ref()
+            .and_then(|h| h.get("hubVersion"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if running_ver == env!("CARGO_PKG_VERSION") {
+            return Ok(existing);
+        }
+        // Outdated background hub daemon detected after an update: request graceful shutdown
+        // (and fall back to terminating its PID for pre-1.4.0 daemons without `/shutdown`).
+        let old_pid = existing
+            .health
+            .as_ref()
+            .and_then(|h| h.get("pid"))
+            .and_then(Value::as_u64);
+        let _ = hub_fetch(&existing, "/shutdown", "POST", Some(&json!({})), 600).await;
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        if read_alive_hub_state().await.is_some() {
+            if let Some(pid) = old_pid {
+                if pid > 0 && pid != u64::from(std::process::id()) {
+                    let _ = Command::new("taskkill.exe")
+                        .args(["/PID", &pid.to_string(), "/F"])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status();
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                }
+            }
+        }
     }
 
     let dir = agy_app_data_dir();

@@ -13,6 +13,12 @@ exclude = [
     "tests-parity",
 ]
 
+[workspace.package]
+version = "1.4.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/Ducnguyen141224/agy-computer-use"
+
 [profile.release]
 opt-level = 3
 lto = "thin"

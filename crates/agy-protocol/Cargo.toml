@@ -1,9 +1,9 @@
 [package]
 name = "agy-protocol"
-version = "1.3.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Shared MCP protocol schemas, validation, Set-of-Marks PNG renderer, TaskContext, and decoupling traits for AGY Computer Use"
-license = "MIT"
+license.workspace = true
 
 [dependencies]
 flate2 = "1.0"

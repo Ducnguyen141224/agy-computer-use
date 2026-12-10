@@ -18,10 +18,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ducnguyen141224/agy-computer-use/releases"><img src="docs/assets/badges/release-v1.3.0-rust.svg" alt="AGY Computer Use v1.3.0 Pure Rust"></a>
+  <a href="https://github.com/Ducnguyen141224/agy-computer-use/releases"><img src="docs/assets/badges/release-rust.svg" alt="AGY Computer Use v1.4.0 Pure Rust"></a>
 </p>
 
-<p align="center"><strong>v1.3.0 Pure Rust</strong> · 20 công cụ MCP · 1 tệp thực thi gốc duy nhất · Chuyển động 120–240 Hz không chớp · Local OCR ~7–54 ms · 100% trong RAM</p>
+<p align="center"><strong>v1.4.0 Pure Rust</strong> · 20 công cụ MCP · 1 tệp thực thi gốc duy nhất · Tự cập nhật qua GitHub Releases · Chuyển động 120–240 Hz không chớp · Local OCR ~7–54 ms · 100% trong RAM</p>
 
 <p align="center">
   <a href="https://github.com/Ducnguyen141224/agy-computer-use/releases">Trang phát hành</a> ·
@@ -60,15 +60,32 @@
 | **Gộp luồng bằng QuickJS-NG Stateful Handles** | Chạy liền mạch chuỗi 20–60 thao tác qua `desktop_run` với đối tượng giữ trạng thái `desktop.bindApp()` / `browser.openTab()` / `browser.bindTab()` trong sandbox QuickJS-NG C11 gốc 32 MiB chỉ với 1 lần gọi MCP, không ghi bất kỳ ảnh chụp hay log nào ra ổ cứng. |
 | **Dừng tức thì bằng `ESC` hoặc Chuột thật** | Hook phần cứng độ trễ thấp `WH_KEYBOARD_LL` / `WH_MOUSE_LL` kèm bộ Rules, Skill và subagent `computer-operator`: bấm phím **`ESC`** hoặc **chủ động bấm chuột thật** trong lúc lái Desktop để Antigravity nhường quyền ngay lập tức (`USER_STOPPED`); hỗ trợ `handoff` khi bạn tự nhập 2FA hoặc mật khẩu. |
 
-## Hướng dẫn cài đặt
+## Hướng dẫn cài đặt & Cập nhật
 
-### 1. Cài đặt tự động bằng 1 cú nhấp đúp
+### 1. Cài đặt nhanh (Không cần cài Rust, Node.js hay .NET)
 
-1. Chuẩn bị **Google Chrome 144+** (hoặc Microsoft Edge) và bộ biên dịch **Rust (`cargo` / `rustc`)** nếu biên dịch từ mã nguồn *(hỗ trợ trọn vẹn `x86_64-pc-windows-gnullvm` qua portable LLVM-MinGW trong user-space — không cần cài Visual Studio hay quyền Admin; nếu đã có sẵn `target\release\agy-computer-use.exe`, máy chạy không cần cài bất kỳ runtime nào)*.
-2. Clone dự án về máy rồi nhấp đúp tệp **[caidatnhanh.bat](caidatnhanh.bat)** (hoặc chạy `.\setup.ps1 -Register -InstallPlugin` trong PowerShell; thêm `-SkipBuild` nếu dùng tệp nhị phân đã biên dịch sẵn).
-3. Trình cài đặt sẽ **tự động làm toàn bộ**: biên dịch bản tối ưu `--release` (`target\release\agy-computer-use.exe` và `ffi\bin\agy_desktop.dll`), đăng ký Native Messaging Bridge, đóng gói và nạp thẳng Plugin (gồm MCP Server, Rules tự nhận diện, Skill và subagent `computer-operator`) vào Antigravity mà không cần sửa JSON thủ công. Sau khi báo hoàn tất, bấm **Refresh MCP servers** trong Antigravity là dùng được ngay.
+- **Cách A — Cài hoặc nâng cấp bằng 1 dòng PowerShell**:
+  ```powershell
+  irm https://raw.githubusercontent.com/Ducnguyen141224/agy-computer-use/main/install.ps1 | iex
+  ```
+- **Cách B — Tải gói `.zip` biên dịch sẵn từ [GitHub Releases](https://github.com/Ducnguyen141224/agy-computer-use/releases/latest)**:
+  Tải `agy-computer-use-windows-x64.zip`, giải nén rồi nhấp đúp **[caidatnhanh.bat](caidatnhanh.bat)**. Toàn bộ tệp nhị phân gốc, Plugin Antigravity (`MCP + Rules + Skill + Subagent`) và Chrome Native Messaging Bridge sẽ tự động cài cố định vào `%LOCALAPPDATA%\agy-computer-use\`. Sau khi báo hoàn tất, bấm **Refresh MCP servers** trong Antigravity là dùng được ngay.
+- **Cách C — Biên dịch trực tiếp từ mã nguồn (dành cho lập trình viên có Rust `cargo`)**:
+  Clone repo về máy và nhấp đúp **[caidatnhanh.bat](caidatnhanh.bat)** (hoặc chạy `.\setup.ps1 -Register -InstallPlugin`). Nếu máy chưa cài Rust, trình cài đặt sẽ tự động tải gói nhị phân biên dịch sẵn từ GitHub Releases.
 
-> **Lưu ý khi đổi thư mục**: Plugin tham chiếu trực tiếp tới tệp thực thi `target\release\agy-computer-use.exe` tại chỗ của dự án; nếu bạn dời thư mục sang ổ đĩa khác, chỉ cần nhấp đúp lại [caidatnhanh.bat](caidatnhanh.bat) (hoặc `.\setup.ps1 -Register -InstallPlugin -SkipBuild`) để tự cập nhật đường dẫn.
+### 2. Cập nhật khi có phiên bản mới (Giữ nguyên cấu hình & Chrome Extension)
+
+Người đã cài đặt có thể nâng cấp lên bản mới nhất chỉ trong vài giây bằng bất kỳ cách nào sau đây (tự động kiểm tra toàn vẹn `SHA-256`, hot-swap tệp `.exe` ngay cả khi đang chạy và **không cần cài lại Chrome Extension**):
+
+1. Nhấp đúp tệp **[capnhat.bat](capnhat.bat)** (trong thư mục dự án hoặc `%LOCALAPPDATA%\agy-computer-use\capnhat.bat`).
+2. Gõ lệnh trong Terminal / PowerShell:
+   ```powershell
+   agy-computer-use --check-update
+   agy-computer-use --update
+   ```
+3. Hoặc chạy lại dòng lệnh `irm https://raw.githubusercontent.com/Ducnguyen141224/agy-computer-use/main/install.ps1 | iex`.
+
+> **Dành cho tác giả khi phát hành bản mới**: Chạy `.\scripts\bump-version.ps1 -Version X.Y.Z -CommitAndTag -Push` — GitHub Actions ([release.yml](.github/workflows/release.yml)) sẽ tự động biên dịch bản Release Windows x64, tạo mã kiểm tra `SHA-256` và xuất bản lên GitHub Releases.
 
 ### 2. Cài AGY Chrome Extension (Chỉ làm 1 lần — Vĩnh viễn không hỏi quyền &amp; tự gom Tab Group `Antigravity`)
 

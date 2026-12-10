@@ -1,0 +1,82 @@
+name: Build & Publish Windows Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional tag name when triggered manually (e.g. v1.4.0)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows-x64:
+    name: Windows x64 Pure-Rust Release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup portable LLVM-MinGW (UCRT x86_64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cacheDir = Join-Path $env:RUNNER_TEMP 'llvm-mingw'
+          $headers = @{
+            'Authorization' = "Bearer $env:GITHUB_TOKEN"
+            'User-Agent'    = 'agy-computer-use-ci'
+          }
+          $zipUrl = 'https://github.com/mstorsjo/llvm-mingw/releases/download/20241217/llvm-mingw-20241217-ucrt-x86_64.zip'
+          try {
+            $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/mstorsjo/llvm-mingw/releases/latest' -Headers $headers
+            $asset = $rel.assets | Where-Object { $_.name -match '^llvm-mingw-\d+-ucrt-x86_64\.zip$' } | Select-Object -First 1
+            if ($asset) { $zipUrl = $asset.browser_download_url }
+          } catch {}
+          Write-Host "Downloading LLVM-MinGW from $zipUrl"
+          $zipPath = Join-Path $env:RUNNER_TEMP 'llvm-mingw.zip'
+          Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath
+          Expand-Archive -LiteralPath $zipPath -DestinationPath $cacheDir -Force
+          $mingwRoot = Get-ChildItem -LiteralPath $cacheDir -Directory | Select-Object -First 1
+          $mingwBin = Join-Path $mingwRoot.FullName 'bin'
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $mingwBin
+
+      - name: Install Rust target x86_64-pc-windows-gnullvm
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnullvm
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build Pure-Rust Release binaries & run core unit tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo test --target x86_64-pc-windows-gnullvm -p agy-protocol -p agy-quickjs --lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --target x86_64-pc-windows-gnullvm -p agy-server --lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --workspace --target x86_64-pc-windows-gnullvm
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package Windows x64 Release ZIP + SHA-256
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $targetDir = Join-Path $PWD 'target\x86_64-pc-windows-gnullvm\release'
+          & .\scripts\package-release.ps1 -SkipBuild -ReleaseBinDir $targetDir
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/agy-computer-use-windows-x64.zip
+            dist/agy-computer-use-windows-x64.zip.sha256

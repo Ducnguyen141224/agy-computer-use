@@ -61,7 +61,10 @@ fn mcp_stdio_end_to_end_protocol_uia3_browser_and_quickjs_workflow() {
     );
     assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
     assert_eq!(init["result"]["serverInfo"]["name"], "agy-computer-use");
-    assert_eq!(init["result"]["serverInfo"]["version"], "1.3.0");
+    assert_eq!(
+        init["result"]["serverInfo"]["version"],
+        env!("CARGO_PKG_VERSION")
+    );
     assert_eq!(init["result"]["instructions"], INSTRUCTIONS);
 
     writeln!(
@@ -152,7 +155,7 @@ fn mcp_stdio_end_to_end_protocol_uia3_browser_and_quickjs_workflow() {
         serde_json::from_str(sys_status["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(status_data["platform"], "windows");
     assert_eq!(status_data["accessibility"], "UIA3 (CUIAutomation8)");
-    assert_eq!(status_data["version"], "1.3.0");
+    assert_eq!(status_data["version"], env!("CARGO_PKG_VERSION"));
     let is_interactive = status_data["interactive_desktop"]
         .as_bool()
         .unwrap_or(false);

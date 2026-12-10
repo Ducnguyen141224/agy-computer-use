@@ -5,7 +5,15 @@ param(
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 if (-not $ExePath) {
-    $ExePath = Join-Path $projectRoot 'target\release\agy-computer-use.exe'
+    $binCandidate = Join-Path $projectRoot 'bin\agy-computer-use.exe'
+    $targetCandidate = Join-Path $projectRoot 'target\release\agy-computer-use.exe'
+    if (Test-Path -LiteralPath $targetCandidate) {
+        $ExePath = $targetCandidate
+    } elseif (Test-Path -LiteralPath $binCandidate) {
+        $ExePath = $binCandidate
+    } else {
+        $ExePath = $targetCandidate
+    }
 }
 $target = Join-Path $projectRoot 'plugin'
 if (Test-Path -LiteralPath $target) {
@@ -19,11 +27,28 @@ function Write-Utf8File([string]$Path, [string]$Text) {
     [IO.File]::WriteAllText($Path, $Text, $utf8)
 }
 
+$pkgVersion = '1.4.0'
+$cargoToml = Join-Path $projectRoot 'Cargo.toml'
+if (Test-Path -LiteralPath $cargoToml) {
+    $cargoText = [IO.File]::ReadAllText($cargoToml)
+    if ($cargoText -match '(?m)^\s*version\s*=\s*"([^"]+)"') {
+        $pkgVersion = $Matches[1]
+    }
+} elseif (Test-Path -LiteralPath $ExePath) {
+    try {
+        $verOut = (& $ExePath --version 2>$null) -join ''
+        if ($verOut -match '(\d+\.\d+\.\d+[^\s]*)') {
+            $pkgVersion = $Matches[1]
+        }
+    } catch {}
+}
+
 $pluginManifest = [ordered]@{
     '$schema' = 'https://antigravity.google/schemas/v1/plugin.json'
     name = 'agy-computer-use'
     displayName = 'Windows Computer Use'
-    version = '1.3.0'
+    version = $pkgVersion
+    repository = 'https://github.com/Ducnguyen141224/agy-computer-use'
     description = 'Pure-Rust Windows UIA3 + Local Windows OCR desktop and signed-in Chrome computer use with Set-of-Marks, 180Hz smooth visual indicators, action diffs and QuickJS workflows.'
     logo = 'assets/logo.svg'
     suggestedPrompts = @(
@@ -62,7 +87,7 @@ if (Test-Path -LiteralPath $ExePath) {
     }
 }
 
-$readmeText = "AGY Computer Use for Windows (Pure Rust)`n`nThis local plugin uses the built native Rust runtime at $projectRoot. Keep that project directory in place. After moving it, rebuild and reinstall the plugin. No desktop recordings or evidence files are produced.`n"
+$readmeText = "AGY Computer Use for Windows v$pkgVersion (Pure Rust)`n`nThis local plugin uses the built native Rust runtime at $ExePath. Run `"$ExePath`" --update or capnhat.bat anytime to check for and install updates.`n"
 Write-Utf8File (Join-Path $target 'README.md') $readmeText
 
 $dllSrc = Join-Path (Split-Path -Parent $ExePath) 'agy_desktop.dll'
@@ -72,4 +97,4 @@ if (Test-Path -LiteralPath $dllSrc) {
     Copy-Item -Force -LiteralPath $dllSrc -Destination (Join-Path $ffiBin 'agy_desktop.dll')
 }
 
-Write-Host "Built local Antigravity plugin at $target"
+Write-Host "Built local Antigravity plugin v$pkgVersion at $target"

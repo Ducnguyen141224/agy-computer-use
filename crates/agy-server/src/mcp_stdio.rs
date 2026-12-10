@@ -388,7 +388,11 @@ where
 pub async fn run_mcp_stdio_server() -> i32 {
     if env::var_os("AGY_DESKTOP_TEST_SCOPE").is_none() {
         let exe = env::current_exe().ok();
+        if let Some(parent) = exe.as_deref().and_then(std::path::Path::parent) {
+            crate::updater::cleanup_stale_old_binaries(parent);
+        }
         let _ = ensure_native_messaging_host_registered(false, exe.as_deref());
+        crate::updater::spawn_background_update_check();
         tokio::spawn(async {
             let _ = ensure_extension_hub().await;
         });

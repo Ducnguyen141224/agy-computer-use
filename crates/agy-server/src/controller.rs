@@ -509,6 +509,8 @@ impl DesktopController {
         }
 
         let method = &name[8..];
+        let is_version_op = method == "system" && op == "version";
+        let is_status_op = method == "system" && (op == "version" || op == "status");
         let native_args = if method == "batch" {
             let mut cloned = args.clone();
             if let Some(obj) = cloned.as_object_mut() {
@@ -536,13 +538,29 @@ impl DesktopController {
             args
         };
 
-        let reply = match self.call_native(method, &native_args).await {
+        let mut reply = match self.call_native(method, &native_args).await {
             Ok(val) => val,
             Err(err) if was_browser_scoped && err.code == "DESKTOP_UNAVAILABLE" => {
                 json!({ "control_active": false, "ended": true })
             }
             Err(err) => return Err(err),
         };
+        if is_status_op {
+            let cached = if is_version_op
+                && std::env::var_os("AGY_DESKTOP_TEST_SCOPE").is_none()
+                && crate::updater::read_cached_update_info().is_none()
+            {
+                tokio::task::spawn_blocking(|| crate::updater::check_latest_release(None, 3500))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+            } else {
+                crate::updater::read_cached_update_info()
+            };
+            if let (Some(obj), Some(upd)) = (reply.as_object_mut(), cached) {
+                obj.insert("update".to_string(), upd.to_status_json());
+            }
+        }
         if method == "session" {
             self.handle_session_change(&native_args, &reply);
         }

@@ -1,9 +1,9 @@
 [package]
 name = "agy-ffi"
-version = "1.3.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 description = "C ABI shared library (agy_desktop.dll) for AGY Computer Use Named Pipe daemon"
-license = "MIT"
+license.workspace = true
 
 [lib]
 name = "agy_desktop"

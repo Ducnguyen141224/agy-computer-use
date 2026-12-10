@@ -1,8 +1,9 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [switch]$Register,
     [switch]$InstallPlugin,
     [switch]$SkipBuild,
+    [switch]$UsePrebuilt,
     [string]$ConfigPath = (Join-Path $env:USERPROFILE '.gemini\antigravity\mcp_config.json')
 )
 $ErrorActionPreference = 'Stop'
@@ -20,30 +21,62 @@ foreach ($ep in $extraPaths) {
     }
 }
 
-$exePath = Join-Path $projectRoot 'target\release\agy-computer-use.exe'
-$dllPath = Join-Path $projectRoot 'target\release\agy_desktop.dll'
+$binExe = Join-Path $projectRoot 'bin\agy-computer-use.exe'
+$binDll = Join-Path $projectRoot 'bin\agy_desktop.dll'
+$targetExe = Join-Path $projectRoot 'target\release\agy-computer-use.exe'
+$targetDll = Join-Path $projectRoot 'target\release\agy_desktop.dll'
+$hasCargoWorkspace = Test-Path -LiteralPath (Join-Path $projectRoot 'Cargo.toml')
 
 Push-Location -LiteralPath $projectRoot
 try {
-    if (-not ($SkipBuild -and (Test-Path -LiteralPath $exePath))) {
-        $cargoCmd = Get-Command cargo -ErrorAction Stop
-        Get-ChildItem (Split-Path -Parent $exePath) -Filter 'agy-computer-use.exe.old*' -ErrorAction SilentlyContinue |
-            Remove-Item -Force -ErrorAction SilentlyContinue
-        Get-Process agy-computer-use -ErrorAction SilentlyContinue |
-            Where-Object { $_.Path -and $_.Path.StartsWith($projectRoot, [StringComparison]::OrdinalIgnoreCase) } |
-            Stop-Process -Force -ErrorAction SilentlyContinue
-        if (Test-Path -LiteralPath $exePath) {
-            try {
-                Move-Item -Force -LiteralPath $exePath -Destination "$exePath.old.$PID" -ErrorAction Stop
-            } catch {}
+    $exePath = $targetExe
+    $dllPath = $targetDll
+
+    if ((-not $hasCargoWorkspace) -and (Test-Path -LiteralPath $binExe)) {
+        # Extracted prebuilt GitHub Release layout (no Rust toolchain needed)
+        $exePath = $binExe
+        $dllPath = $binDll
+    } elseif (($SkipBuild -or $UsePrebuilt) -and ((Test-Path -LiteralPath $targetExe) -or (Test-Path -LiteralPath $binExe))) {
+        if (Test-Path -LiteralPath $targetExe) {
+            $exePath = $targetExe
+            $dllPath = $targetDll
+        } else {
+            $exePath = $binExe
+            $dllPath = $binDll
         }
-        & $cargoCmd.Source build --release --workspace
-        if ($LASTEXITCODE -ne 0) { throw 'Pure-Rust workspace build failed.' }
-        Get-Process agy-computer-use -ErrorAction SilentlyContinue |
-            Where-Object { $_.Path -and $_.Path.StartsWith($projectRoot, [StringComparison]::OrdinalIgnoreCase) } |
-            Stop-Process -Force -ErrorAction SilentlyContinue
-        Get-ChildItem (Split-Path -Parent $exePath) -Filter 'agy-computer-use.exe.old*' -ErrorAction SilentlyContinue |
-            Remove-Item -Force -ErrorAction SilentlyContinue
+    } else {
+        $cargoCmd = Get-Command cargo -ErrorAction SilentlyContinue
+        if ($null -eq $cargoCmd) {
+            if (Test-Path -LiteralPath $binExe) {
+                $exePath = $binExe
+                $dllPath = $binDll
+            } elseif (Test-Path -LiteralPath $targetExe) {
+                $exePath = $targetExe
+                $dllPath = $targetDll
+            } else {
+                Write-Host '[AGY] Rust toolchain (cargo) not detected on this PC — downloading prebuilt binary from GitHub Releases...'
+                & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $projectRoot 'install.ps1')
+                exit $LASTEXITCODE
+            }
+        } else {
+            Get-ChildItem (Split-Path -Parent $exePath) -Filter 'agy-computer-use.exe.old*' -ErrorAction SilentlyContinue |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+            Get-Process agy-computer-use -ErrorAction SilentlyContinue |
+                Where-Object { $_.Path -and $_.Path.StartsWith($projectRoot, [StringComparison]::OrdinalIgnoreCase) } |
+                Stop-Process -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $exePath) {
+                try {
+                    Move-Item -Force -LiteralPath $exePath -Destination "$exePath.old.$PID" -ErrorAction Stop
+                } catch {}
+            }
+            & $cargoCmd.Source build --release --workspace
+            if ($LASTEXITCODE -ne 0) { throw 'Pure-Rust workspace build failed.' }
+            Get-Process agy-computer-use -ErrorAction SilentlyContinue |
+                Where-Object { $_.Path -and $_.Path.StartsWith($projectRoot, [StringComparison]::OrdinalIgnoreCase) } |
+                Stop-Process -Force -ErrorAction SilentlyContinue
+            Get-ChildItem (Split-Path -Parent $exePath) -Filter 'agy-computer-use.exe.old*' -ErrorAction SilentlyContinue |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+        }
     }
 
     if (Test-Path -LiteralPath $dllPath) {

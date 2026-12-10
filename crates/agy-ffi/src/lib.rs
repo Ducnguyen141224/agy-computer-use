@@ -773,12 +773,15 @@ mod tests {
         PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
     };
 
+    static FFI_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     fn wide_nul(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
     #[test]
     fn abi_validation_and_json_compactor_match_ground_truth() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         INITIALIZED.store(false, Ordering::SeqCst);
         let helper = wide_nul(r"C:\mock\agy-computer-use.exe");
         let pipe = wide_nul("agy-ffi-unit-pipe");
@@ -851,6 +854,7 @@ mod tests {
 
     #[test]
     fn named_pipe_same_user_roundtrip_and_serialization() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(agy_init(AGY_ABI_VERSION), AGY_OK);
         let pipe_name_str = format!("agy-ffi-rt-{}", std::process::id());
         let full_pipe = wide_nul(&format!(r"\\.\pipe\{pipe_name_str}"));

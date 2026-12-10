@@ -6,6 +6,7 @@ use agy_protocol::GUIDES;
 use agy_server::cli::run_cli;
 use agy_server::mcp_stdio::run_mcp_stdio_server;
 use agy_server::pipe_daemon::{run_native_stdio_helper, run_pipe_client_stdio, run_pipe_daemon};
+use agy_server::updater::{detect_install_layout, run_updater_cli, sync_antigravity_plugin_and_mcp};
 use serde_json::{json, Map, Value};
 use std::env;
 use std::path::Path;
@@ -66,9 +67,61 @@ fn main() {
         &[][..]
     };
 
-    // 1. Utility flags for plugin packaging & Chrome Extension bridge registration
+    // 1. Utility flags for plugin packaging, self-updater & Chrome Extension bridge registration
     if argv.iter().any(|a| a == "--export-guides") {
         std::process::exit(export_guides_json());
+    }
+    if argv.first().is_some_and(|a| {
+        matches!(
+            a.as_str(),
+            "--version" | "-V" | "--update" | "update" | "--check-update" | "check-update"
+        )
+    }) {
+        std::process::exit(run_updater_cli(argv));
+    }
+    if argv.iter().any(|a| a == "--sync-plugin") {
+        let install_dir = argv
+            .windows(2)
+            .find(|w| w[0] == "--install-dir")
+            .map(|w| std::path::PathBuf::from(&w[1]));
+        let code = match (env::current_exe(), detect_install_layout(install_dir.as_deref())) {
+            (Ok(exe), Ok(layout)) => {
+                match sync_antigravity_plugin_and_mcp(
+                    &layout.root_dir,
+                    &exe,
+                    env!("CARGO_PKG_VERSION"),
+                    None,
+                    None,
+                ) {
+                    Ok(plugin_dir) => {
+                        println!(
+                            "{}",
+                            serde_json::to_string(&json!({
+                                "ok": true,
+                                "version": env!("CARGO_PKG_VERSION"),
+                                "executable": exe.to_string_lossy(),
+                                "plugin_dir": plugin_dir.to_string_lossy(),
+                            }))
+                            .unwrap_or_default()
+                        );
+                        0
+                    }
+                    Err(e) => {
+                        eprintln!("Plugin sync failed: {e}");
+                        1
+                    }
+                }
+            }
+            (Err(e), _) => {
+                eprintln!("Cannot resolve executable path: {e}");
+                1
+            }
+            (_, Err(e)) => {
+                eprintln!("Cannot detect install layout: {e}");
+                1
+            }
+        };
+        std::process::exit(code);
     }
 
     // 2. Named Pipe client (`--pipe-client <name>`)

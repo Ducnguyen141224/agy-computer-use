@@ -336,9 +336,15 @@ pub const BOOTSTRAP_JS: &str = r#"
       };
       handle.scroll = (target, direction = 'down', actOpts = {}) => api.act(bag({ action: 'scroll', ref: resolveAppTarget(target), direction }, actOpts));
       handle.waitFor = spec => api.waitFor(bag({ window_id: winId }, spec));
+      handle.sleep = ms => api.sleep(ms);
       handle.snap = (side = 'left', sysOpts = {}) => api.snap(winId, side, sysOpts);
       handle.focus = () => api.act({ action: 'focus_window', window_id: winId });
       return freeze(handle);
+    };
+    api.sleep = (ms = 250) => {
+      const n = Number(ms);
+      if (!Number.isFinite(n) || n < 0) throw new ErrorCtor('sleep(ms) requires a non-negative number (0..15000).');
+      return call('sleep', { ms: Math.round(n) });
     };
     api.emit = value => call('emit', { value });
     globalThis.desktop = freeze(api);
@@ -474,6 +480,7 @@ pub const BOOTSTRAP_JS: &str = r#"
       tab.select = (target, option, o = {}) => bApi.select(id, target, option, o);
       tab.scroll = (direction = 'down', pixels = 600, target = null) => bApi.act(bag({ tab_id: id, action: 'scroll', direction, pixels }, target ? toBrowserTarget(target) : {}));
       tab.wait = spec => bApi.wait(bag({ tab_id: id }, spec));
+      tab.sleep = ms => api.sleep(ms);
       tab.goto = (url, o = {}) => bApi.tabs(bag({ operation: 'navigate', tab_id: id, url: StringCtor(url) }, o));
       tab.markDeliverable = (keepOpen = true) => bApi.tabs({ operation: 'mark_deliverable', tab_id: id, keep_open: BooleanCtor(keepOpen) });
       tab.close = () => bApi.tabs({ operation: 'close', tab_id: id });
@@ -483,6 +490,7 @@ pub const BOOTSTRAP_JS: &str = r#"
       const created = bApi.tabs(bag({ operation: 'new', url: StringCtor(url) }, opts));
       return bApi.bindTab(created.tab_id, created);
     };
+    bApi.sleep = api.sleep;
     bApi.emit = api.emit;
     globalThis.browser = freeze(bApi);
     delete globalThis.__desktopCall;

@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub const BROWSER_RUNTIME_KEY: &str = "__browser__";
 pub const DEFAULT_MAX_STEPS: usize = 30;
@@ -742,6 +742,33 @@ fn dispatch_workflow_step(
         tr.emitted.push(emit_val.clone());
         let count = tr.emitted.len();
         return ok_envelope(json!({ "emitted": count }));
+    }
+
+    if method == "sleep" {
+        let Some(ms) = parameters.get("ms").and_then(Value::as_u64) else {
+            return latch_and_return(AgyError::invalid_argument(
+                "sleep(ms) requires an integer duration between 0 and 15000 ms.",
+            ));
+        };
+        if ms > 15_000 {
+            return latch_and_return(AgyError::invalid_argument(
+                "sleep(ms) duration must be <= 15000 ms.",
+            ));
+        }
+        let deadline = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < deadline {
+            if cancel.is_cancelled() {
+                return latch_and_return(AgyError::new("CANCELLED", "Workflow was cancelled."));
+            }
+            if backend.is_user_stopped() {
+                return latch_and_return(AgyError::user_stopped(
+                    "Escape stopped the workflow. Resume only after a new explicit user instruction.",
+                ));
+            }
+            let rem = deadline.saturating_duration_since(Instant::now());
+            std::thread::sleep(rem.min(Duration::from_millis(25)));
+        }
+        return ok_envelope(json!({ "slept_ms": ms }));
     }
 
     if let Some(sub) = method.strip_prefix("browser:") {

@@ -610,7 +610,7 @@ impl BrowserController {
         cue: Option<&str>,
         pre_metrics: Option<&Value>,
         promote_window: bool,
-    ) {
+    ) -> bool {
         let (headless, channel, isolated_pid) = self
             .state
             .lock()
@@ -624,7 +624,7 @@ impl BrowserController {
             })
             .unwrap_or((true, "chrome".to_string(), None));
         if headless || entry.page.is_closed() {
-            return;
+            return false;
         }
 
         let owned_metrics;
@@ -632,7 +632,7 @@ impl BrowserController {
             Some(m) => m,
             None => {
                 let Ok(m) = entry.page.eval_main_json(PAGE_CUE_METRICS_FN, 1200).await else {
-                    return;
+                    return false;
                 };
                 owned_metrics = m;
                 &owned_metrics
@@ -642,7 +642,7 @@ impl BrowserController {
         let vw = metrics.get("vw").and_then(Value::as_f64).unwrap_or(0.0);
         let vh = metrics.get("vh").and_then(Value::as_f64).unwrap_or(0.0);
         if vw <= 0.0 || vh <= 0.0 {
-            return;
+            return false;
         }
 
         let vis = metrics.get("vis").and_then(Value::as_bool).unwrap_or(true);
@@ -664,7 +664,7 @@ impl BrowserController {
                     )
                     .await;
             }
-            return;
+            return false;
         }
 
         if let Ok(mut s) = self.state.lock() {
@@ -741,9 +741,11 @@ impl BrowserController {
             payload.insert("label".to_string(), Value::String(l.to_string()));
         }
 
-        let _ = self
-            .call_bridge("presentation", Value::Object(payload))
-            .await;
+        self.call_bridge("presentation", Value::Object(payload))
+            .await
+            .ok()
+            .and_then(|v| v.get("cued").and_then(Value::as_bool))
+            .unwrap_or(false)
     }
 
     /// Executes one browser tool call and returns `{ "ok": true, "data": ... }` or `{ "ok": false, "error": ... }`.
@@ -5504,39 +5506,42 @@ impl BrowserController {
                 }
                 let force = attached && tab_hidden;
 
+                let mut visual_cued_on_screen = false;
                 if !headless {
                     if let Some(ref cm) = cue_metrics {
                         if !tab_hidden {
                             if let Some(lb) = live_box {
-                                self.visual_cue(
-                                    entry,
-                                    Some(lb),
-                                    None,
-                                    cue_kind.as_deref() == Some("click"),
-                                    false,
-                                    true,
-                                    Some(DEFAULT_BANNER_CAPTION),
-                                    cue_kind.as_deref(),
-                                    Some(cm),
-                                    false,
-                                )
-                                .await;
+                                visual_cued_on_screen = self
+                                    .visual_cue(
+                                        entry,
+                                        Some(lb),
+                                        None,
+                                        cue_kind.as_deref() == Some("click"),
+                                        false,
+                                        true,
+                                        Some(DEFAULT_BANNER_CAPTION),
+                                        cue_kind.as_deref(),
+                                        Some(cm),
+                                        false,
+                                    )
+                                    .await;
                             } else if matches!(action_name, "scroll" | "mouse_wheel") {
                                 let vw = cm.get("vw").and_then(Value::as_f64).unwrap_or(1280.0);
                                 let vh = cm.get("vh").and_then(Value::as_f64).unwrap_or(800.0);
-                                self.visual_cue(
-                                    entry,
-                                    None,
-                                    Some((vw / 2.0, vh / 2.0)),
-                                    false,
-                                    false,
-                                    true,
-                                    Some(DEFAULT_BANNER_CAPTION),
-                                    cue_kind.as_deref(),
-                                    Some(cm),
-                                    false,
-                                )
-                                .await;
+                                visual_cued_on_screen = self
+                                    .visual_cue(
+                                        entry,
+                                        None,
+                                        Some((vw / 2.0, vh / 2.0)),
+                                        false,
+                                        false,
+                                        true,
+                                        Some(DEFAULT_BANNER_CAPTION),
+                                        cue_kind.as_deref(),
+                                        Some(cm),
+                                        false,
+                                    )
+                                    .await;
                             }
                         } else {
                             let is_pres = self
@@ -5801,7 +5806,12 @@ impl BrowserController {
                         } else {
                             pixels
                         };
-                        let smooth_visual = !headless && !tab_hidden && timeout_ms >= 350;
+                        // Only run 180Hz `requestAnimationFrame` animated scroll when the browser tab is
+                        // genuinely visible & unobscured on screen (`visual_cued_on_screen == true`).
+                        // When Chrome is covered underneath Antigravity or in a background tab, Chromium
+                        // throttles `rAF` / timers — so instant scroll executes 100x faster (~2ms) with 0 lag!
+                        let smooth_visual =
+                            !headless && !tab_hidden && visual_cued_on_screen && timeout_ms >= 350;
                         const SMOOTH_SCROLL_FN: &str = r#"async function(args) {
                             const explicitEl = (this && this !== globalThis && typeof this.scrollBy === 'function' && this.nodeType === 1) ? this : null;
                             const dx = args.vertical ? 0 : args.delta;

@@ -917,4 +917,91 @@ mod tests {
         assert_eq!(reply["error"]["code"], "CANCELLED");
         assert_eq!(reply["runtime_reset"], true);
     }
+
+    #[test]
+    fn workflow_pool_sleep_helper_waits_cooperatively_without_burning_step_budget_and_wakes_on_cancel(
+    ) {
+        let pool = Arc::new(WorkflowPool::new());
+        let backend = MockBackend::new();
+        let contexts = Arc::new(Mutex::new(TaskContextStore::new()));
+
+        // 1. Desktop sleep + app.sleep do not consume max_steps budget
+        let ok_desktop = pool
+            .execute_desktop_run(
+                &json!({
+                    "code": r#"
+                        desktop.sleep(15);
+                        desktop.windows({});
+                        desktop.sleep(15);
+                        return { ok: true };
+                    "#,
+                    "max_steps": 1
+                }),
+                Arc::clone(&backend),
+                Arc::clone(&contexts),
+                None,
+            )
+            .unwrap();
+        assert_eq!(ok_desktop["execution_status"], "completed");
+        assert_eq!(ok_desktop["steps"], 1);
+        assert_eq!(ok_desktop["result"]["ok"], true);
+
+        // 2. Browser sleep + tab.sleep work inside browser-scoped runs and reject > 15000 ms
+        backend.browser_scoped.store(true, Ordering::SeqCst);
+        let ok_browser = pool
+            .execute_desktop_run(
+                &json!({
+                    "code": r#"
+                        const tab = browser.bindTab("t1");
+                        browser.sleep(10);
+                        tab.sleep(10);
+                        return { tab: tab.id };
+                    "#,
+                    "max_steps": 1
+                }),
+                Arc::clone(&backend),
+                Arc::clone(&contexts),
+                None,
+            )
+            .unwrap();
+        assert_eq!(ok_browser["execution_status"], "completed");
+        assert_eq!(ok_browser["steps"], 0);
+        assert_eq!(ok_browser["result"]["tab"], "t1");
+
+        let bad_sleep = pool
+            .execute_desktop_run(
+                &json!({
+                    "code": "browser.sleep(20000); return true;"
+                }),
+                Arc::clone(&backend),
+                Arc::clone(&contexts),
+                None,
+            )
+            .unwrap();
+        assert_eq!(bad_sleep["execution_status"], "failed");
+        assert_eq!(bad_sleep["error"]["code"], "INVALID_ARGUMENT");
+
+        // 3. CancelToken wakes a 5000ms sleep within < 400ms
+        let cancel = CancelToken::new();
+        let cancel_trigger = cancel.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(45));
+            cancel_trigger.cancel();
+        });
+        let start = Instant::now();
+        let interrupted = pool
+            .execute_desktop_run(
+                &json!({
+                    "code": "browser.sleep(5000); return 1;",
+                    "timeout_ms": 10000
+                }),
+                Arc::clone(&backend),
+                Arc::clone(&contexts),
+                Some(cancel),
+            )
+            .unwrap();
+        assert!(start.elapsed() < Duration::from_millis(500));
+        assert_eq!(interrupted["execution_status"], "failed");
+        assert_eq!(interrupted["error"]["code"], "CANCELLED");
+    }
 }

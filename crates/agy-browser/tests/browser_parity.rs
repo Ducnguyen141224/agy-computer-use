@@ -340,8 +340,10 @@ async fn extension_relay_hub_bridges_pure_rust_cdp_tab_groups_claim_and_preserve
 
     let closed_tabs = Arc::new(Mutex::new(Vec::<i64>::new()));
     let detached_tabs = Arc::new(Mutex::new(Vec::<i64>::new()));
+    let create_active_flags = Arc::new(Mutex::new(Vec::<Option<bool>>::new()));
     let closed_clone = Arc::clone(&closed_tabs);
     let detached_clone = Arc::clone(&detached_tabs);
+    let create_active_clone = Arc::clone(&create_active_flags);
 
     // Mock MV3 background.js peer task
     let mock_ext_task = tokio::spawn(async move {
@@ -450,6 +452,10 @@ async fn extension_relay_hub_bridges_pure_rust_cdp_tab_groups_claim_and_preserve
                 "agy.createWorkTab" => {
                     next_tab_id += 1;
                     let tid = next_tab_id;
+                    create_active_clone
+                        .lock()
+                        .unwrap()
+                        .push(params.get("active").and_then(Value::as_bool));
                     let u = params["url"].as_str().unwrap_or("about:blank").to_string();
                     tab_urls.insert(tid, u.clone());
                     json!({
@@ -731,6 +737,11 @@ async fn extension_relay_hub_bridges_pure_rust_cdp_tab_groups_claim_and_preserve
     assert_eq!(ended["ok"], true);
 
     assert_eq!(*closed_tabs.lock().unwrap(), vec![101]);
+    assert_eq!(
+        *create_active_flags.lock().unwrap(),
+        vec![Some(true), Some(true)],
+        "createWorkTab must always set active=true so Chrome 158+ initializes the Blink renderer immediately"
+    );
     let mut det = detached_tabs.lock().unwrap().clone();
     det.sort();
     assert_eq!(det, vec![42, 102]);
@@ -746,9 +757,33 @@ async fn extension_relay_hub_bridges_pure_rust_cdp_tab_groups_claim_and_preserve
         .request("browser_session", &json!({ "operation": "end" }), None)
         .await;
 
-    // Simulate Chrome MV3 Service Worker sleeping/disconnecting and reconnecting with a fresh WS peer!
+    // Simulate Chrome MV3 Service Worker sleeping/disconnecting: while no extension WS is attached,
+    // Browser.getVersion on the live CDP probe session must fail rather than returning stale cached info!
     mock_ext_task.abort();
     tokio::time::sleep(Duration::from_millis(80)).await;
+
+    let (probe_cdp_ws, _) = tokio_tungstenite::connect_async(cdp_ws_url).await.unwrap();
+    let (mut probe_sink, mut probe_source) = probe_cdp_ws.split();
+    probe_sink
+        .send(Message::Text(
+            json!({ "id": 999, "method": "Browser.getVersion", "params": {} })
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    let ver_reply_raw = tokio::time::timeout(Duration::from_secs(3), probe_source.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let ver_reply: Value = serde_json::from_str(ver_reply_raw.to_text().unwrap()).unwrap();
+    assert!(
+        ver_reply.get("error").is_some(),
+        "Browser.getVersion must fail when extension WebSocket is disconnected: {ver_reply}"
+    );
+    drop(probe_sink);
+    drop(probe_source);
 
     let mut ext_req2 = info.ext_ws_url.clone().into_client_request().unwrap();
     ext_req2
@@ -761,9 +796,9 @@ async fn extension_relay_hub_bridges_pure_rust_cdp_tab_groups_claim_and_preserve
             json!({
                 "type": "hello",
                 "token": info.ext_token,
-                "instanceId": "inst-1",
+                "instanceId": "inst-2",
                 "extensionId": AGY_EXTENSION_ID,
-                "version": "1.3.0",
+                "version": "1.5.4",
                 "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/158.0.0.0",
                 "profileEmail": "user@example.com"
             })
@@ -791,7 +826,18 @@ async fn extension_relay_hub_bridges_pure_rust_cdp_tab_groups_claim_and_preserve
                 continue;
             };
             let method = parsed.get("method").and_then(Value::as_str).unwrap_or("");
-            if method == "agy.listUserTabs" {
+            if method == "agy.ping" {
+                let _ = ext_sink2
+                    .send(Message::Text(
+                        json!({
+                            "id": id,
+                            "result": { "pong": true, "attachedCount": 0 }
+                        })
+                        .to_string()
+                        .into(),
+                    ))
+                    .await;
+            } else if method == "agy.listUserTabs" {
                 let _ = ext_sink2
                     .send(Message::Text(
                         json!({

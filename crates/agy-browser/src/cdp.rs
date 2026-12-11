@@ -844,21 +844,34 @@ impl CdpPage {
         });
 
         let sid = page.main_session_id.as_str();
-        let _ = conn.send(Some(sid), "Page.enable", json!({}), 5000).await?;
-        let _ = conn
-            .send(
+        let (_wake_res, page_res, _dom_res, runtime_res, _focus_res) = tokio::join!(
+            conn.send(
+                Some(sid),
+                "Page.setWebLifecycleState",
+                json!({ "state": "active" }),
+                1500,
+            ),
+            conn.send(Some(sid), "Page.enable", json!({}), 5000),
+            conn.send(Some(sid), "DOM.enable", json!({}), 5000),
+            conn.send(Some(sid), "Runtime.enable", json!({}), 5000),
+            conn.send(
+                Some(sid),
+                "Emulation.setFocusEmulationEnabled",
+                json!({ "enabled": true }),
+                3000,
+            ),
+        );
+        page_res?;
+        runtime_res?;
+
+        let (_lifecycle_res, _auto_attach_res, _dl_res) = tokio::join!(
+            conn.send(
                 Some(sid),
                 "Page.setLifecycleEventsEnabled",
                 json!({ "enabled": true }),
                 5000,
-            )
-            .await;
-        let _ = conn.send(Some(sid), "DOM.enable", json!({}), 5000).await;
-        let _ = conn
-            .send(Some(sid), "Runtime.enable", json!({}), 5000)
-            .await?;
-        let _ = conn
-            .send(
+            ),
+            conn.send(
                 Some(sid),
                 "Target.setAutoAttach",
                 json!({
@@ -867,24 +880,14 @@ impl CdpPage {
                     "flatten": true
                 }),
                 5000,
-            )
-            .await;
-        let _ = conn
-            .send(
-                Some(sid),
-                "Emulation.setFocusEmulationEnabled",
-                json!({ "enabled": true }),
-                3000,
-            )
-            .await;
-        let _ = conn
-            .send(
+            ),
+            conn.send(
                 None,
                 "Browser.setDownloadBehavior",
                 json!({ "behavior": "deny" }),
                 3000,
-            )
-            .await;
+            ),
+        );
 
         if emulate_isolated_viewport {
             let _ = conn
@@ -1922,6 +1925,50 @@ impl CdpPage {
             .await
     }
 
+    async fn eval_runtime_with_wake_retry(
+        &self,
+        cdp_session_id: &str,
+        params: Value,
+        timeout_ms: u64,
+    ) -> AgyResult<Value> {
+        match self
+            .conn
+            .send(Some(cdp_session_id), "Runtime.evaluate", params.clone(), timeout_ms)
+            .await
+        {
+            Ok(v) => Ok(v),
+            Err(err) if err.code == "BROWSER_TIMEOUT" => {
+                let _ = self
+                    .conn
+                    .send(
+                        Some(cdp_session_id),
+                        "Page.setWebLifecycleState",
+                        json!({ "state": "active" }),
+                        1200,
+                    )
+                    .await;
+                let _ = self
+                    .conn
+                    .send(
+                        Some(cdp_session_id),
+                        "Emulation.setFocusEmulationEnabled",
+                        json!({ "enabled": true }),
+                        1200,
+                    )
+                    .await;
+                self.conn
+                    .send(
+                        Some(cdp_session_id),
+                        "Runtime.evaluate",
+                        params,
+                        timeout_ms.min(3000),
+                    )
+                    .await
+            }
+            Err(err) => Err(err),
+        }
+    }
+
     /// Evaluates a JS expression in a specific `FrameRecord` returning JSON by value.
     pub async fn eval_in_frame_json(
         &self,
@@ -1939,13 +1986,7 @@ impl CdpPage {
             params["contextId"] = json!(cid);
         }
         let res = self
-            .conn
-            .send(
-                Some(&frame.cdp_session_id),
-                "Runtime.evaluate",
-                params,
-                timeout_ms,
-            )
+            .eval_runtime_with_wake_retry(&frame.cdp_session_id, params, timeout_ms)
             .await?;
         if let Some(exc) = res.get("exceptionDetails") {
             let txt = exc
@@ -1980,13 +2021,7 @@ impl CdpPage {
             params["contextId"] = json!(cid);
         }
         let res = self
-            .conn
-            .send(
-                Some(&frame.cdp_session_id),
-                "Runtime.evaluate",
-                params,
-                timeout_ms,
-            )
+            .eval_runtime_with_wake_retry(&frame.cdp_session_id, params, timeout_ms)
             .await?;
         if let Some(exc) = res.get("exceptionDetails") {
             let txt = exc
@@ -2016,7 +2051,7 @@ impl CdpPage {
         timeout_ms: u64,
     ) -> AgyResult<Value> {
         let global_obj_id = self
-            .eval_in_frame_handle(frame, "globalThis", "agy-tmp", timeout_ms.min(3000))
+            .eval_in_frame_handle(frame, "globalThis", "agy-tmp", timeout_ms.clamp(3000, 10000))
             .await?;
         let outcome = self
             .call_on_object_raw(

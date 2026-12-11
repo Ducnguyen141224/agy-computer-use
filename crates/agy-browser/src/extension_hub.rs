@@ -750,6 +750,7 @@ impl CdpClientSession {
             match method {
                 "Browser.getVersion" => {
                     let p = self.resolve_peer()?;
+                    let _ = p.rpc("agy.ping", json!({}), 1500).await?;
                     return Ok(json!({
                         "protocolVersion": "1.3",
                         "product": p.product,
@@ -815,23 +816,12 @@ impl CdpClientSession {
                         .and_then(Value::as_str)
                         .unwrap_or("about:blank");
                     let peer = self.resolve_peer()?;
-                    // Only make the new tab active if the user is NOT currently viewing a personal HTTP(S) tab
-                    // in Chrome (so personal browsing is never interrupted or jumped away from).
-                    let user_on_personal_tab = peer
-                        .rpc("agy.listUserTabs", json!({}), 1500)
-                        .await
-                        .ok()
-                        .and_then(|res| {
-                            res.get("tabs").and_then(Value::as_array).map(|arr| {
-                                arr.iter()
-                                    .any(|t| t.get("active").and_then(Value::as_bool) == Some(true))
-                            })
-                        })
-                        .unwrap_or(false);
+                    // Create work tabs active inside the target Chrome window (without focusing the OS window)
+                    // so Chrome 158+ initializes the Blink renderer immediately instead of throttling background `about:blank` tabs.
                     let created = peer
                         .rpc(
                             "agy.createWorkTab",
-                            json!({ "url": url, "active": !user_on_personal_tab }),
+                            json!({ "url": url, "active": true }),
                             12000,
                         )
                         .await?;
@@ -851,7 +841,10 @@ impl CdpClientSession {
                         .get("targetId")
                         .cloned()
                         .unwrap_or(Value::Null);
-                    return Ok(json!({ "targetId": target_id }));
+                    return Ok(json!({
+                        "targetId": target_id,
+                        "sessionId": rec.session_id
+                    }));
                 }
                 "Target.closeTarget" => {
                     let req_tid = params.get("targetId").and_then(Value::as_str).unwrap_or("");
@@ -1509,39 +1502,51 @@ async fn handle_extension_ws(
     {
         let mut stale_peers = Vec::new();
         if let Ok(mut map) = hub.peers.lock() {
-            if !inst_id.is_empty() {
-                let stale_keys: Vec<String> = map
-                    .iter()
-                    .filter(|(_, p)| p.instance_id == inst_id)
-                    .map(|(k, _)| k.clone())
-                    .collect();
-                for k in stale_keys {
-                    if let Some(old) = map.remove(&k) {
-                        stale_peers.push(old);
-                    }
+            let stale_keys: Vec<String> = map
+                .iter()
+                .filter(|(_, p)| {
+                    (!inst_id.is_empty() && p.instance_id == inst_id)
+                        || (!peer.profile_email.is_empty()
+                            && p.profile_email == peer.profile_email)
+                })
+                .map(|(k, _)| k.clone())
+                .collect();
+            for k in stale_keys {
+                if let Some(old) = map.remove(&k) {
+                    stale_peers.push(old);
                 }
             }
             map.insert(peer.id.clone(), Arc::clone(&peer));
         }
-        // Hot-rebind any idle pooled sessions previously bound to `stale_peers` onto the new `peer`
+        // Hot-rebind idle pooled sessions, and invalidate busy sessions whose debuggers died with the old worker
+        let mut sessions_to_close = Vec::new();
         if !stale_peers.is_empty() {
             if let Ok(sess_map) = hub.sessions.lock() {
                 for sess in sess_map.values() {
-                    let is_idle = sess
+                    let cur = sess.current_peer();
+                    if !stale_peers.iter().any(|old| Arc::ptr_eq(old, &cur)) {
+                        continue;
+                    }
+                    let (is_closed, is_empty) = sess
                         .state
                         .lock()
-                        .map(|s| !s.closed && s.tabs.is_empty())
-                        .unwrap_or(false);
-                    if is_idle {
-                        let cur = sess.current_peer();
-                        if stale_peers.iter().any(|old| Arc::ptr_eq(old, &cur)) {
-                            if let Ok(mut g) = sess.peer.lock() {
-                                *g = Arc::clone(&peer);
-                            }
+                        .map(|s| (s.closed, s.tabs.is_empty()))
+                        .unwrap_or((true, true));
+                    if is_closed {
+                        continue;
+                    }
+                    if is_empty {
+                        if let Ok(mut g) = sess.peer.lock() {
+                            *g = Arc::clone(&peer);
                         }
+                    } else {
+                        sessions_to_close.push(Arc::clone(sess));
                     }
                 }
             }
+        }
+        for sess in sessions_to_close {
+            sess.close_with_reason("Extension service worker restarted");
         }
         for old in stale_peers {
             old.dispose(Some((1000, "Replaced by fresh connection")));

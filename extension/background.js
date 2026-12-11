@@ -244,6 +244,8 @@ async function attachTabDebugger(tabId, kind = 'work', extra = {}) {
   const existing = attachedTabs.get(tabId);
   if (existing) return existing;
   await chrome.debugger.attach({ tabId }, '1.3');
+  await chrome.tabs.update(tabId, { autoDiscardable: false }).catch(() => {});
+  await chrome.debugger.sendCommand({ tabId }, 'Page.setWebLifecycleState', { state: 'active' }).catch(() => {});
   let targetInfo = null;
   try {
     const infoRes = await chrome.debugger.sendCommand({ tabId }, 'Target.getTargetInfo');
@@ -427,16 +429,16 @@ async function handleRpc(method, params = {}) {
     case 'agy.activateTab': {
       const { tabId } = params;
       if (!attachedTabs.has(tabId)) throw new Error(`Tab ${tabId} is not attached to AGY debugger.`);
-      const tabMeta = await chrome.tabs.get(tabId).catch(() => null);
-      if (tabMeta && typeof tabMeta.windowId === 'number') {
-        const winTabs = await chrome.tabs.query({ windowId: tabMeta.windowId, active: true }).catch(() => []);
-        const activeTab = winTabs[0] || null;
-        const onOwnedOrBlank = !activeTab || attachedTabs.has(activeTab.id) || /^(chrome:\/\/newtab|about:blank)/i.test(String(activeTab.url || ''));
-        if (onOwnedOrBlank) {
-          await chrome.tabs.update(tabId, { active: true }).catch(() => {});
-        }
-      }
+      await chrome.tabs.update(tabId, { active: true, autoDiscardable: false }).catch(() => {});
+      await chrome.debugger.sendCommand({ tabId }, 'Page.setWebLifecycleState', { state: 'active' }).catch(() => {});
       return { activated: true };
+    }
+    case 'agy.reloadExtension': {
+      if (attachedTabs.size === 0) {
+        setTimeout(() => { try { chrome.runtime.reload(); } catch {} }, 60);
+        return { reloading: true };
+      }
+      return { reloading: false, busyCount: attachedTabs.size };
     }
     case 'agy.cdpSend': {
       const { tabId, cdpSessionId, cdpMethod, cdpParams } = params;
@@ -606,7 +608,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 function setupAlarms() {
-  chrome.alarms?.create(ALARM_NAME, { periodInMinutes: 0.4 });
+  chrome.alarms?.create(ALARM_NAME, { periodInMinutes: 0.5 });
 }
 
 chrome.alarms?.onAlarm?.addListener(alarm => {

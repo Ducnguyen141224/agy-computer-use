@@ -47,6 +47,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(windows)]
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 
+type CreatedTargetSlot = Arc<Mutex<Option<(Arc<CdpConnection>, String)>>>;
+
 fn now_epoch_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -899,6 +901,7 @@ impl BrowserController {
         let tab_mutation_counted = Arc::new(AtomicBool::new(false));
         let activity_slot: Arc<Mutex<Option<(String, u64)>>> = Arc::new(Mutex::new(None));
         let created_page_slot: Arc<Mutex<Option<Arc<CdpPage>>>> = Arc::new(Mutex::new(None));
+        let created_target_slot: CreatedTargetSlot = Arc::new(Mutex::new(None));
         let cancel_token = cancel.unwrap_or_default();
 
         let release_activity = || async {
@@ -1048,6 +1051,7 @@ impl BrowserController {
         let watch_entry_close = entry.is_some() && !(name == "browser_tabs" && op == "close");
         let entry_ref = entry.clone();
         let created_slot_clone = Arc::clone(&created_page_slot);
+        let created_target_clone = Arc::clone(&created_target_slot);
         let cancel_token_work = cancel_token.clone();
 
         let work = async {
@@ -1079,6 +1083,7 @@ impl BrowserController {
                         timeout_ms,
                         &dispatched_fn,
                         &created_slot_clone,
+                        &created_target_clone,
                         &finishing,
                         &cancelled_code,
                         &cancel_token_work,
@@ -1245,6 +1250,17 @@ impl BrowserController {
                             created_page_slot.lock().ok().and_then(|mut g| g.take())
                         {
                             let _ = created.close_page().await;
+                        } else if let Some((raw_conn, raw_tid)) =
+                            created_target_slot.lock().ok().and_then(|mut g| g.take())
+                        {
+                            let _ = raw_conn
+                                .send(
+                                    None,
+                                    "Target.closeTarget",
+                                    json!({ "targetId": raw_tid }),
+                                    2500,
+                                )
+                                .await;
                         } else if name == "browser_session" || raw_code == "USER_STOPPED" {
                             self.stop(&raw_code).await;
                         }
@@ -2473,6 +2489,7 @@ impl BrowserController {
         timeout_ms: u64,
         dispatched: &F,
         created_page_slot: &Arc<Mutex<Option<Arc<CdpPage>>>>,
+        created_target_slot: &CreatedTargetSlot,
         finishing: &Arc<AtomicBool>,
         cancelled_code: &Arc<Mutex<Option<String>>>,
         cancel_token: &CancellationToken,
@@ -2746,8 +2763,8 @@ impl BrowserController {
             };
 
             self.creating_tab.store(true, Ordering::SeqCst);
-            let target_res = match starter_tid {
-                Some(tid) => Ok(tid),
+            let target_res: AgyResult<(String, Option<String>)> = match starter_tid {
+                Some(tid) => Ok((tid, None)),
                 None => conn
                     .send(
                         None,
@@ -2757,39 +2774,76 @@ impl BrowserController {
                     )
                     .await
                     .and_then(|res| {
-                        res.get("targetId")
+                        let tid = res
+                            .get("targetId")
                             .and_then(Value::as_str)
                             .map(ToString::to_string)
                             .ok_or_else(|| {
                                 AgyError::new("CDP_ERROR", "Missing targetId from createTarget")
-                            })
+                            })?;
+                        let direct_sid = res
+                            .get("sessionId")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                            .map(ToString::to_string);
+                        if let Ok(mut g) = created_target_slot.lock() {
+                            *g = Some((Arc::clone(&conn), tid.clone()));
+                        }
+                        if let Some(ref sid) = direct_sid {
+                            if let Ok(mut map) = attached_sessions.lock() {
+                                map.insert(tid.clone(), sid.clone());
+                            }
+                        }
+                        Ok((tid, direct_sid))
                     }),
             };
             self.creating_tab.store(false, Ordering::SeqCst);
 
-            let tid = target_res?;
-            let existing_sid = attached_sessions
-                .lock()
-                .ok()
-                .and_then(|m| m.get(&tid).cloned());
+            let (tid, direct_sid) = target_res?;
+            let effective_sid = direct_sid.or_else(|| {
+                attached_sessions
+                    .lock()
+                    .ok()
+                    .and_then(|m| m.get(&tid).cloned())
+            });
 
             let tab_id_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
             let entry_slot: Arc<Mutex<Option<Arc<TabEntry>>>> = Arc::new(Mutex::new(None));
             let cbs = self.build_page_callbacks(Arc::clone(&tab_id_slot), Arc::clone(&entry_slot));
 
-            let page = CdpPage::attach_and_init(
+            let page = match CdpPage::attach_and_init(
                 Arc::clone(&conn),
-                tid,
-                existing_sid,
+                tid.clone(),
+                effective_sid,
                 "about:blank".to_string(),
                 !attached,
                 headless,
                 cbs,
             )
-            .await?;
+            .await
+            {
+                Ok(p) => p,
+                Err(err) => {
+                    if let Ok(mut g) = created_target_slot.lock() {
+                        *g = None;
+                    }
+                    let _ = conn
+                        .send(
+                            None,
+                            "Target.closeTarget",
+                            json!({ "targetId": tid }),
+                            3000,
+                        )
+                        .await;
+                    return Err(err);
+                }
+            };
 
             if let Ok(mut g) = created_page_slot.lock() {
                 *g = Some(Arc::clone(&page));
+            }
+            if let Ok(mut g) = created_target_slot.lock() {
+                *g = None;
             }
             let cur_cancel = cancelled_code.lock().ok().and_then(|g| g.clone());
             if finishing.load(Ordering::SeqCst)
@@ -3494,7 +3548,7 @@ impl BrowserController {
                 false,
                 false,
                 Some("agy-refs"),
-                4000,
+                5000,
             )
             .await?;
         let Some(arr_oid) = res.get("objectId").and_then(Value::as_str) else {

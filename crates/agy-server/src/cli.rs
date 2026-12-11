@@ -9,7 +9,7 @@ use std::env;
 use std::io::{self, Read, Write};
 use std::sync::OnceLock;
 
-const CLI_HELP_TEXT: &str = "AGY computer use: windows/observe/find/read/act/query/system/batch/session/capture [--json JSON].\nUpdater: --version, --check-update [--json], --update [--force] [--json].\nAliases: snapshot, list-windows, click REF, set-value REF TEXT, press REF Ctrl+A, launch APP, clipboard-get, resize-window --window-id ID --width N --height N.\nCLI refs live in a current-user-only memory daemon (idle timeout 5 minutes). daemon-stop clears its state.\nCapture omits image bytes by default; --png writes PNG bytes to stdout, --include-image includes base64. Nothing is recorded to disk.\n";
+const CLI_HELP_TEXT: &str = "AGY computer use: windows/observe/find/read/act/query/system/batch/session/capture [--json JSON].\nUpdater & Diagnostics: --version, --self-test, --setup-extension, --reload-extension, --check-update [--json], --update [--force] [--json].\nAliases: snapshot, list-windows, click REF, set-value REF TEXT, press REF Ctrl+A, launch APP, clipboard-get, resize-window --window-id ID --width N --height N.\nCLI refs live in a current-user-only memory daemon (idle timeout 5 minutes). daemon-stop clears its state.\nCapture omits image bytes by default; --png writes PNG bytes to stdout, --include-image includes base64. Nothing is recorded to disk.\n";
 
 fn action_alias(cmd: &str) -> Option<&'static str> {
     match cmd {

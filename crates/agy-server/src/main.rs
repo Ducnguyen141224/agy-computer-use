@@ -1,14 +1,19 @@
 use agy_browser::{
     ensure_extension_hub, ensure_native_messaging_host_registered,
-    find_chrome_profiles_with_extension, run_extension_hub_daemon, run_native_host_stdio,
+    find_chrome_profiles_with_extension, read_alive_hub_state, reload_connected_extensions,
+    run_extension_hub_daemon, run_native_host_stdio,
 };
-use agy_protocol::GUIDES;
+use agy_protocol::{tools, GUIDES};
 use agy_server::cli::run_cli;
 use agy_server::mcp_stdio::run_mcp_stdio_server;
 use agy_server::pipe_daemon::{run_native_stdio_helper, run_pipe_client_stdio, run_pipe_daemon};
-use agy_server::updater::{detect_install_layout, run_updater_cli, sync_antigravity_plugin_and_mcp};
+use agy_server::updater::{
+    antigravity_plugin_dir, detect_install_layout, global_mcp_config_path, run_updater_cli,
+    sync_antigravity_plugin_and_mcp,
+};
 use serde_json::{json, Map, Value};
 use std::env;
+use std::fs;
 use std::path::Path;
 
 fn set_per_monitor_dpi() {
@@ -49,6 +54,116 @@ async fn setup_extension_bridge() -> i32 {
         .unwrap_or_default()
     );
     0
+}
+
+async fn run_self_test() -> i32 {
+    let exe_path = env::current_exe().ok();
+    let mcp_tools_count = tools().len();
+    let guides_count = GUIDES.len();
+
+    let mcp_cfg_path = global_mcp_config_path();
+    let mcp_cmd_str = fs::read_to_string(&mcp_cfg_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|v| {
+            v.get("mcpServers")
+                .and_then(|m| m.get("agy-computer-use"))
+                .and_then(|s| s.get("command"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+    let mcp_config_registered = mcp_cmd_str
+        .as_deref()
+        .is_some_and(|cmd| Path::new(cmd).is_file());
+
+    let plugin_dir = antigravity_plugin_dir();
+    let plugin_version = fs::read_to_string(plugin_dir.join("plugin.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|v| v.get("version").and_then(Value::as_str).map(str::to_string));
+    let plugin_installed = plugin_version.is_some();
+
+    let hub_info = read_alive_hub_state().await;
+    let hub_json = match hub_info {
+        Some(info) => {
+            let health = info.health.unwrap_or_else(|| json!({}));
+            json!({
+                "alive": true,
+                "port": info.port,
+                "hubVersion": health.get("hubVersion").cloned().unwrap_or(Value::Null),
+                "extensionCount": health.get("extensionCount").cloned().unwrap_or(json!(0)),
+                "profiles": health.get("profiles").cloned().unwrap_or(json!([]))
+            })
+        }
+        None => json!({ "alive": false }),
+    };
+
+    let profiles = find_chrome_profiles_with_extension(None);
+    let ok = mcp_tools_count == 20
+        && guides_count == 11
+        && mcp_config_registered
+        && plugin_installed;
+
+    println!(
+        "{}",
+        serde_json::to_string(&json!({
+            "ok": ok,
+            "version": env!("CARGO_PKG_VERSION"),
+            "executable": exe_path.as_ref().map(|p| p.to_string_lossy().to_string()),
+            "mcp_tools_count": mcp_tools_count,
+            "guides_count": guides_count,
+            "mcp_config_path": mcp_cfg_path.to_string_lossy(),
+            "mcp_config_command": mcp_cmd_str,
+            "mcp_config_registered": mcp_config_registered,
+            "plugin_dir": plugin_dir.to_string_lossy(),
+            "plugin_installed": plugin_installed,
+            "plugin_version": plugin_version,
+            "extension_hub": hub_json,
+            "chrome_profiles_with_extension": profiles,
+        }))
+        .unwrap_or_default()
+    );
+    if ok { 0 } else { 1 }
+}
+
+async fn run_reload_extension() -> i32 {
+    match reload_connected_extensions().await {
+        Ok(mut res) => {
+            let reloaded = res
+                .get("reloadedCount")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let manual = res
+                .get("manualRequiredCount")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            if reloaded == 0 {
+                if let Some(obj) = res.as_object_mut() {
+                    obj.insert(
+                        "hint".to_string(),
+                        Value::String(
+                            "Mo chrome://extensions -> bam nut Reload (↻) tren the AGY Computer Use (hoac bam nut 'Tai lai tien ich' trong popup v1.5.5+)."
+                                .to_string(),
+                        ),
+                    );
+                }
+            }
+            println!("{}", serde_json::to_string(&res).unwrap_or_default());
+            if reloaded > 0 || manual == 0 { 0 } else { 1 }
+        }
+        Err(e) => {
+            println!(
+                "{}",
+                serde_json::to_string(&json!({
+                    "ok": false,
+                    "error": e.message,
+                    "hint": "Mo chrome://extensions -> bam nut Reload (↻) tren the AGY Computer Use."
+                }))
+                .unwrap_or_default()
+            );
+            1
+        }
+    }
 }
 
 fn main() {
@@ -145,17 +260,22 @@ fn main() {
     }
 
     // 5. Async modes: Chrome Native Messaging Host (`--native-host`), Extension Relay Hub
-    //    (`--extension-hub` / `--extension-hub-daemon`), `--setup-extension`, or default MCP stdio
+    //    (`--extension-hub` / `--extension-hub-daemon`), `--setup-extension`, `--self-test`,
+    //    `--reload-extension`, or default MCP stdio
     let is_native_host = argv.iter().any(|a| a == "--native-host");
     let is_ext_hub = argv
         .iter()
         .any(|a| a == "--extension-hub" || a == "--extension-hub-daemon");
     let is_setup_ext = argv.iter().any(|a| a == "--setup-extension");
+    let is_self_test = argv.iter().any(|a| a == "--self-test" || a == "--doctor");
+    let is_reload_ext = argv.iter().any(|a| a == "--reload-extension");
     let is_mcp_explicit = argv.iter().any(|a| a == "--mcp");
 
     if is_native_host
         || is_ext_hub
         || is_setup_ext
+        || is_self_test
+        || is_reload_ext
         || is_mcp_explicit
         || (argv.is_empty() && exe_stem != "agy-desktop")
     {
@@ -173,6 +293,10 @@ fn main() {
         let exit_code = rt.block_on(async move {
             if is_setup_ext {
                 setup_extension_bridge().await
+            } else if is_self_test {
+                run_self_test().await
+            } else if is_reload_ext {
+                run_reload_extension().await
             } else if is_native_host {
                 match run_native_host_stdio().await {
                     Ok(()) => 0,

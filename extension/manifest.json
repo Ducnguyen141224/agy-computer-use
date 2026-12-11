@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AGY Computer Use",
-  "version": "1.5.4",
+  "version": "1.5.5",
   "description": "Zero-prompt tab-scoped Chrome bridge for Antigravity Computer Use. Automatically organizes agent work tabs into the Antigravity tab group.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyZDxOQ9VN6Kr+qZYkzYWmlBa9xozMXPj4sNWirkSqN3rvV7lRDJmlSrRphg7N6ib7EDlV1rVg43kXd5giai/Eo46D8XepwQfU+uXuK3As/m+cg4rLkhLHV985T1QAkx/LvbRaHKUoCyQS9IGKUp4/tH5ImGoTeJG9veiiIQ3Z+0fdkF+7vXEXmxgHnVnrK05hEfPOw9YgJTuUO6JMHm/e2E+9qKauAlM+PN5F1ka0H1SFd6WOyeXEFKW+F1FxCGzSd9Rbn6FU/Q2DqI3HMmbHj4Cwf85CU0JSIRilhtiKrXR8hB5CNH3beDdkAsowTUlfZ9Ai6PUQVxfUHzFzSpD/wIDAQAB",
   "icons": {

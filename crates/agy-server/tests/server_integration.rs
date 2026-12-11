@@ -437,3 +437,72 @@ fn ffi_c_abi_auto_launches_daemon_calls_windows_engine_and_shuts_down() {
         agy_client_destroy(client);
     }
 }
+
+#[test]
+fn setup_extension_spawns_hub_without_inheriting_stdio_pipes() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let tmp_state = std::env::temp_dir().join(format!("agy-hub-pipe-{}.json", Uuid::new_v4().simple()));
+    let (tx, rx) = mpsc::channel();
+    let exe = bin_exe();
+    let state_arg = tmp_state.clone();
+    std::thread::spawn(move || {
+        let out = Command::new(exe)
+            .arg("--setup-extension")
+            .env("AGY_DESKTOP_TEST_SCOPE", test_scope_hex())
+            .env("AGY_EXTENSION_HUB_STATE_FILE", &state_arg)
+            .output();
+        let _ = tx.send(out);
+    });
+
+    let output = rx
+        .recv_timeout(Duration::from_secs(8))
+        .expect("--setup-extension hung waiting for child stdout/stderr EOF")
+        .expect("run --setup-extension");
+    assert!(
+        output.status.success(),
+        "--setup-extension exited non-zero: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let parsed: Value = serde_json::from_slice(&output.stdout).expect("valid setup-extension json");
+    assert_eq!(parsed["extension_hub_ready"], true);
+
+    if let Ok(raw) = std::fs::read_to_string(&tmp_state) {
+        if let Ok(st) = serde_json::from_str::<Value>(&raw) {
+            if let Some(pid) = st.get("pid").and_then(Value::as_u64) {
+                let _ = Command::new("taskkill.exe")
+                    .args(["/PID", &pid.to_string(), "/F"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&tmp_state);
+}
+
+#[test]
+fn self_test_flag_reports_20_tools_and_exits_fast() {
+    use std::time::{Duration, Instant};
+
+    let fake_home = std::env::temp_dir().join(format!("agy-selftest-{}", Uuid::new_v4().simple()));
+    let started = Instant::now();
+    let out = Command::new(bin_exe())
+        .arg("--self-test")
+        .env("AGY_DESKTOP_TEST_SCOPE", test_scope_hex())
+        .env("USERPROFILE", &fake_home)
+        .output()
+        .expect("run --self-test");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "--self-test took too long: {:?}",
+        started.elapsed()
+    );
+    let parsed: Value = serde_json::from_slice(&out.stdout).expect("valid --self-test json");
+    assert_eq!(parsed["mcp_tools_count"], 20);
+    assert_eq!(parsed["guides_count"], 11);
+    assert_eq!(parsed["version"], env!("CARGO_PKG_VERSION"));
+    let _ = std::fs::remove_dir_all(&fake_home);
+}

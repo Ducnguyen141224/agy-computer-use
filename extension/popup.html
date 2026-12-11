@@ -36,11 +36,16 @@
       background: #1a73e8; color: #fff; font-weight: 600; font-size: 11px;
       padding: 1px 7px; border-radius: 5px;
     }
+    .actions { display: flex; flex-direction: column; gap: 6px; }
     button {
       width: 100%; border: 1px solid #2b6cb0; background: #164e8a; color: #fff;
       font-weight: 600; font-size: 12px; padding: 7px 10px; border-radius: 8px; cursor: pointer;
     }
     button:hover { background: #1d63ad; }
+    button.secondary {
+      border-color: #2b426b; background: #16233d; color: #c7daf8;
+    }
+    button.secondary:hover { background: #1e3054; color: #fff; }
   </style>
 </head>
 <body>
@@ -48,7 +53,7 @@
     <img src="icons/icon48.png" alt="AGY">
     <div>
       <div class="title">AGY Computer Use</div>
-      <div class="sub">Zero-Prompt Chrome Bridge</div>
+      <div class="sub">Zero-Prompt Chrome Bridge · <span id="extVersion"></span></div>
     </div>
   </div>
   <div class="card">
@@ -69,7 +74,10 @@
       <span id="emailVal" style="max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
     </div>
   </div>
-  <button id="reconnectBtn" type="button">Kết nối lại ngay</button>
+  <div class="actions">
+    <button id="reconnectBtn" type="button">Kết nối lại ngay</button>
+    <button id="reloadBtn" class="secondary" type="button">Tải lại tiện ích (Refresh)</button>
+  </div>
   <script src="popup.js"></script>
 </body>
 </html>

@@ -14,7 +14,7 @@ use crate::util::{
     agy_app_data_dir, agy_extension_dir, bounded, build_diacritic_regex_pattern,
     find_chrome_executable, find_chrome_profiles_with_extension, fold_ocr, has_any_test_scope,
     is_chrome_profile_dir_name, is_extension_installed_in_chrome_profile, is_test_scope,
-    validate_profile_name, AGY_EXTENSION_ORIGIN, DEFAULT_BANNER_CAPTION,
+    spawn_detached_no_inherit, validate_profile_name, AGY_EXTENSION_ORIGIN, DEFAULT_BANNER_CAPTION,
 };
 use agy_protocol::{
     annotate_png, browser_url, err_envelope, fit_png, js_math_round, ok_envelope, AgyError,
@@ -28,7 +28,6 @@ use std::env;
 use std::fs;
 use std::net::TcpStream as StdTcpStream;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -38,14 +37,6 @@ use tokio_util::sync::CancellationToken;
 use unicode_normalization::UnicodeNormalization;
 use url::Url;
 use uuid::Uuid;
-
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
-
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-#[cfg(windows)]
-const DETACHED_PROCESS: u32 = 0x0000_0008;
 
 type CreatedTargetSlot = Arc<Mutex<Option<(Arc<CdpConnection>, String)>>>;
 
@@ -7075,18 +7066,11 @@ impl BrowserController {
             if let Some(dir) = target_dir {
                 if let Some(chrome_exe) = find_chrome_executable() {
                     let wake_url = format!("{AGY_EXTENSION_ORIGIN}/wakeup.html");
-                    let mut cmd = Command::new(chrome_exe);
-                    cmd.args([
-                        &format!("--profile-directory={dir}"),
-                        "--open-in-background",
-                        &wake_url,
-                    ])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                    #[cfg(windows)]
-                    cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
-                    let _ = cmd.spawn();
+                    let profile_flag = format!("--profile-directory={dir}");
+                    let _ = spawn_detached_no_inherit(
+                        &chrome_exe,
+                        &[&profile_flag, "--open-in-background", &wake_url],
+                    );
                 }
                 sess = client.create_cdp_session(&email, "", 4500).await.ok()?;
             }

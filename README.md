@@ -18,11 +18,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ducnguyen141224/agy-computer-use/releases"><img src="docs/assets/badges/release-rust.svg" alt="AGY Computer Use v1.5.4 Pure Rust"></a>
+  <a href="https://github.com/Ducnguyen141224/agy-computer-use/releases"><img src="docs/assets/badges/release-rust.svg" alt="AGY Computer Use v1.5.5 Pure Rust"></a>
   <a href="LICENSE"><img src="docs/assets/badges/license-mit.svg" alt="Giấy phép MIT"></a>
 </p>
 
-<p align="center"><strong>v1.5.4 Pure Rust</strong> · Bộ cài giao diện 1-click <code>Setup.exe</code> · Tự động cập nhật ngầm 100% · 20 công cụ MCP · Chuyển động 120–240 Hz không chớp · Local OCR ~7–54 ms · 100% trong RAM</p>
+<p align="center"><strong>v1.5.5 Pure Rust</strong> · Bộ cài giao diện 1-click <code>Setup.exe</code> · Tự động cập nhật ngầm 100% · 20 công cụ MCP · Chuyển động 120–240 Hz không chớp · Local OCR ~7–54 ms · 100% trong RAM</p>
 
 <p align="center">
   <a href="https://github.com/Ducnguyen141224/agy-computer-use/releases">Trang phát hành</a> ·
@@ -80,21 +80,44 @@
 - **Cách C — Biên dịch trực tiếp từ mã nguồn (dành cho lập trình viên có Rust `cargo`)**:
   Clone repo về máy và nhấp đúp **[caidatnhanh.bat](caidatnhanh.bat)** (hoặc chạy `.\setup.ps1 -Register -InstallPlugin`).
 
-### 2. Tự động cập nhật ngầm 100% (Như Chrome / VS Code)
+### 2. Hướng dẫn dành cho AI Agent (Cài đặt &amp; Cập nhật trong &lt; 15 giây — Không biên dịch &amp; Không treo terminal)
+
+Nếu bạn là AI Agent được giao cài đặt, cập nhật hoặc kiểm tra plugin **AGY Computer Use**, hãy làm đúng **3 bước** sau để hoàn tất trong **~10 giây**:
+
+1. **KHÔNG `git clone` và KHÔNG tự chạy `cargo build`** nếu chỉ cài đặt hoặc cập nhật. Chạy ngay 1 lệnh PowerShell tải bản dựng sẵn (hoặc `agy-computer-use --update` nếu máy đã cài trước đó):
+   ```powershell
+   irm https://raw.githubusercontent.com/Ducnguyen141224/agy-computer-use/main/install.ps1 | iex
+   ```
+2. **TUYỆT ĐỐI KHÔNG chạy trực tiếp `agy-computer-use.exe` (không đối số), `--mcp`, `--daemon` hoặc `--extension-hub-daemon` để smoke-test**: đây là các tiến trình MCP stdio / daemon nền chờ `stdin` hoặc pipe vô thời hạn và sẽ làm terminal của bạn bị treo.
+3. **Kiểm tra sau cài đặt bằng duy nhất 1 lệnh tự thoát trong `&lt; 1 giây`**:
+   ```powershell
+   & "$env:LOCALAPPDATA\agy-computer-use\bin\agy-computer-use.exe" --self-test
+   ```
+   Khi JSON trả về `"ok": true` và `"mcp_tools_count": 20` là hoàn tất — dừng ngay mọi lệnh kiểm tra khác và báo người dùng bấm **Refresh MCP servers** (hoặc mở cuộc trò chuyện mới) trong Antigravity.
+
+### 3. Tự động cập nhật ngầm 100% (Như Chrome / VS Code)
 
 - **Tự động hoàn toàn (Mặc định Bật)**: Sau khi cài đặt lần đầu, mỗi khi bạn mở Antigravity lên làm việc, `agy-computer-use.exe` sẽ tự kiểm tra GitHub Releases ở nền; nếu có bản mới, hệ thống **tự động tải ngầm, đối chiếu `SHA-256`, hot-swap tệp `.exe` và đồng bộ Plugin + Chrome Extension** mà không làm gián đoạn phiên đang dùng và **không bao giờ bắt cài lại Chrome Extension**.
 - **Cập nhật thủ công tức thì (nếu muốn kéo bản mới ngay lập tức)**: Nhấp đúp `AGY-Computer-Use-Setup-x64.exe`, nhấp đúp **[capnhat.bat](capnhat.bat)**, hoặc gõ `agy-computer-use --update`.
 
 > **Dành cho tác giả khi phát hành bản mới**: Chạy `.\scripts\bump-version.ps1 -Version X.Y.Z -CommitAndTag -Push` — GitHub Actions ([release.yml](.github/workflows/release.yml)) sẽ tự động biên dịch và xuất bản cả **`AGY-Computer-Use-Setup-x64.exe`** lẫn gói auto-update lên GitHub Releases.
 
-### 3. Cài AGY Chrome Extension (Chỉ làm 1 lần — Vĩnh viễn không hỏi quyền &amp; tự gom Tab Group `Antigravity`)
+### 4. Cài đặt &amp; Tải lại (Refresh) AGY Chrome Extension
 
-Để không bao giờ phải bấm popup *"Allow remote debugging?"* của Chrome 144+ mỗi khi mở lại IDE hoặc khởi động lại máy, hãy nạp tiện ích mở rộng đi kèm dự án:
+Để không bao giờ phải bấm popup *"Allow remote debugging?"* của Chrome 144+ mỗi khi mở lại IDE hoặc khởi động lại máy, hãy nạp tiện ích mở rộng đi kèm dự án (chỉ cài **1 lần duy nhất**):
 
 1. Nhấp đúp **[cai-extension-chrome.bat](cai-extension-chrome.bat)** (tự động đăng ký Native Messaging Bridge trỏ tới `agy-computer-use.exe --native-host` và chép sẵn đường dẫn thư mục `extension` vào Clipboard).
 2. Mở tab mới trên profile Chrome bạn muốn dùng và truy cập **`chrome://extensions`**.
 3. Bật công tắc **Developer mode** (*Chế độ dành cho nhà phát triển*) ở góc phải trên $\rightarrow$ bấm **Load unpacked** (*Tải tiện ích đã giải nén*) $\rightarrow$ nhấn **`Ctrl + V`** rồi **`Enter`** (chọn thư mục `extension`).
 4. Từ lúc này, Antigravity kết nối tức thì (`0 ms`, vĩnh viễn không hiện popup xin quyền), **chỉ gắn vào đúng tab công việc** trong nhóm tab màu xanh **`Antigravity`** trên thanh tab Chrome và không bao giờ chạm vào các tab cá nhân của bạn. *(Nếu một profile chưa cài extension, hệ thống vẫn hỗ trợ fallback qua `chrome://inspect/#remote-debugging`)*.
+
+#### Cách tải lại (Refresh) AGY Chrome Extension sau khi cập nhật bản mới
+
+Tiện ích đã giải nén (`Load unpacked`) không tự tải lại file JS mới vào RAM của Chrome cho đến khi bạn làm mới theo **1 trong 3 cách** dưới đây (mất `1 giây`):
+
+1. **Cách nhanh nhất (trên Chrome)**: Mở **`chrome://extensions`** $\rightarrow$ tìm thẻ **AGY Computer Use** $\rightarrow$ bấm biểu tượng **mũi tên xoay tròn (`↻` / Reload)** ở góc phải dưới của thẻ tiện ích.
+2. **Bấm thẳng trong popup tiện ích *(từ `v1.5.5+`)***: Bấm biểu tượng **AGY Computer Use** trên thanh công cụ Chrome $\rightarrow$ bấm nút **"Tải lại tiện ích (Refresh)"**.
+3. **Bằng dòng lệnh *(từ `v1.5.4+`)***: Chạy `agy-computer-use --reload-extension` trong PowerShell.
 
 <details>
 <summary><strong>Tùy chọn nâng cao cho lập trình viên (CLI gốc <code>agy-computer-use.exe</code> &amp; C ABI <code>agy_desktop.dll</code>)</strong></summary>

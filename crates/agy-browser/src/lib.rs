@@ -12,8 +12,9 @@ pub use cdp::{
 };
 pub use controller::{BrowserController, ChromeProfileInfo, CustomConnectHook};
 pub use extension_hub::{
-    ensure_extension_hub, loopback_http_json, read_alive_hub_state, run_extension_hub_daemon,
-    ExtensionHubClient, ExtensionRelayHub, ExtensionRelayHubOptions, HubInfo,
+    ensure_extension_hub, loopback_http_json, read_alive_hub_state, reload_connected_extensions,
+    run_extension_hub_daemon, ExtensionHubClient, ExtensionRelayHub, ExtensionRelayHubOptions,
+    HubInfo,
 };
 pub use native_host::{
     encode_native_message, ensure_native_messaging_host_registered, read_native_message_from,

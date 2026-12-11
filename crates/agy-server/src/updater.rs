@@ -1046,6 +1046,27 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub fn user_home_dir() -> PathBuf {
+    env::var("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| agy_local_app_data_dir())
+}
+
+pub fn antigravity_plugin_dir() -> PathBuf {
+    user_home_dir()
+        .join(".gemini")
+        .join("config")
+        .join("plugins")
+        .join("agy-computer-use")
+}
+
+pub fn global_mcp_config_path() -> PathBuf {
+    user_home_dir()
+        .join(".gemini")
+        .join("antigravity")
+        .join("mcp_config.json")
+}
+
 /// Synchronizes the Antigravity plugin bundle (`~/.gemini/config/plugins/agy-computer-use`)
 /// and updates `~/.gemini/antigravity/mcp_config.json` (if present) to point to `exe_path`.
 pub fn sync_antigravity_plugin_and_mcp(
@@ -1055,17 +1076,9 @@ pub fn sync_antigravity_plugin_and_mcp(
     plugin_dst_override: Option<&Path>,
     mcp_config_override: Option<&Path>,
 ) -> Result<PathBuf, String> {
-    let user_profile = env::var("USERPROFILE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| agy_local_app_data_dir());
-
     let plugin_dst = match plugin_dst_override {
         Some(p) => p.to_path_buf(),
-        None => user_profile
-            .join(".gemini")
-            .join("config")
-            .join("plugins")
-            .join("agy-computer-use"),
+        None => antigravity_plugin_dir(),
     };
     fs::create_dir_all(&plugin_dst)
         .map_err(|e| format!("Failed creating plugin dir '{}': {e}", plugin_dst.display()))?;
@@ -1145,7 +1158,8 @@ pub fn sync_antigravity_plugin_and_mcp(
     }
 
     let readme = format!(
-        "AGY Computer Use for Windows v{version_str} (Pure Rust)\n\nRuntime binary: {}\nUpdate anytime via: \"{}\" --update\n",
+        "AGY Computer Use for Windows v{version_str} (Pure Rust)\n\nRuntime binary: {}\nSelf-test (< 1s): \"{}\" --self-test\nUpdate anytime: \"{}\" --update\n\nNOTE FOR AI AGENTS: NEVER run bare agy-computer-use.exe without arguments in shell smoke tests (it waits forever on MCP stdin). Always use --self-test instead.\n",
+        exe_path.display(),
         exe_path.display(),
         exe_path.display()
     );
@@ -1154,10 +1168,7 @@ pub fn sync_antigravity_plugin_and_mcp(
     // Update user's global `~/.gemini/antigravity/mcp_config.json` without clobbering other servers
     let global_mcp_path = match mcp_config_override {
         Some(p) => p.to_path_buf(),
-        None => user_profile
-            .join(".gemini")
-            .join("antigravity")
-            .join("mcp_config.json"),
+        None => global_mcp_config_path(),
     };
     let mut root_obj = if global_mcp_path.is_file() {
         fs::read_to_string(&global_mcp_path)

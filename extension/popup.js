@@ -21,8 +21,18 @@ function refresh() {
   });
 }
 
+const versionEl = document.getElementById('extVersion');
+if (versionEl) {
+  const ver = chrome.runtime.getManifest?.().version || '';
+  versionEl.textContent = ver ? 'v' + ver : '';
+}
+
 document.getElementById('reconnectBtn').addEventListener('click', () => {
   chrome.runtime.sendMessage({ type: 'agy_reconnect' }, () => setTimeout(refresh, 250));
+});
+
+document.getElementById('reloadBtn').addEventListener('click', () => {
+  chrome.runtime.reload();
 });
 
 refresh();

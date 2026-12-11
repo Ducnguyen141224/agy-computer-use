@@ -26,8 +26,6 @@ use std::os::windows::process::CommandExt;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-#[cfg(windows)]
-const DETACHED_PROCESS: u32 = 0x0000_0008;
 
 fn now_epoch_ms() -> u64 {
     SystemTime::now()
@@ -1866,6 +1864,90 @@ async fn handle_http_control(
         return;
     }
 
+    if parsed.method == "POST" && pathname == "/reload-extension" {
+        let body = match parse_json_body() {
+            Ok(b) => b,
+            Err(e) => {
+                write_http_json(
+                    stream,
+                    400,
+                    &json!({ "ok": false, "error": { "code": e.code, "message": e.message } }),
+                )
+                .await;
+                return;
+            }
+        };
+        let filter_email = body
+            .get("email")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        let filter_peer_id = body
+            .get("peerId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+
+        let targets: Vec<Arc<ExtensionPeer>> = hub
+            .peers
+            .lock()
+            .map(|m| {
+                m.values()
+                    .filter(|p| p.is_alive())
+                    .filter(|p| filter_peer_id.is_empty() || p.id == filter_peer_id)
+                    .filter(|p| filter_email.is_empty() || p.profile_email == filter_email)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let mut details = Vec::with_capacity(targets.len());
+        let mut reloaded_count = 0usize;
+        let mut manual_required_count = 0usize;
+        for peer in targets {
+            let email = peer.profile_email.clone();
+            let ver = peer.version.clone();
+            match peer.rpc("agy.reloadExtension", json!({}), 2500).await {
+                Ok(res) => {
+                    reloaded_count += 1;
+                    details.push(json!({
+                        "peerId": peer.id,
+                        "email": email,
+                        "version": ver,
+                        "reloaded": true,
+                        "result": res
+                    }));
+                }
+                Err(err) => {
+                    manual_required_count += 1;
+                    details.push(json!({
+                        "peerId": peer.id,
+                        "email": email,
+                        "version": ver,
+                        "reloaded": false,
+                        "manualRequired": true,
+                        "error": err.message
+                    }));
+                }
+            }
+        }
+
+        write_http_json(
+            stream,
+            200,
+            &json!({
+                "ok": true,
+                "reloadedCount": reloaded_count,
+                "manualRequiredCount": manual_required_count,
+                "details": details
+            }),
+        )
+        .await;
+        return;
+    }
+
     if parsed.method == "POST" && pathname == "/sessions" {
         let body = match parse_json_body() {
             Ok(b) => b,
@@ -2328,12 +2410,15 @@ pub async fn ensure_extension_hub() -> AgyResult<HubInfo> {
         if read_alive_hub_state().await.is_some() {
             if let Some(pid) = old_pid {
                 if pid > 0 && pid != u64::from(std::process::id()) {
-                    let _ = Command::new("taskkill.exe")
+                    let mut kill_cmd = Command::new("taskkill.exe");
+                    kill_cmd
                         .args(["/PID", &pid.to_string(), "/F"])
                         .stdin(std::process::Stdio::null())
                         .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .status();
+                        .stderr(std::process::Stdio::null());
+                    #[cfg(windows)]
+                    kill_cmd.creation_flags(CREATE_NO_WINDOW);
+                    let _ = kill_cmd.status();
                     tokio::time::sleep(Duration::from_millis(120)).await;
                 }
             }
@@ -2350,15 +2435,7 @@ pub async fn ensure_extension_hub() -> AgyResult<HubInfo> {
         )
     })?;
 
-    let mut cmd = Command::new(&exe);
-    cmd.arg("--extension-hub-daemon")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
-
-    let _ = cmd.spawn().map_err(|e| {
+    crate::util::spawn_detached_no_inherit(&exe, &["--extension-hub-daemon"]).map_err(|e| {
         AgyError::new(
             "HUB_ERROR",
             format!("Failed spawning ExtensionRelayHub daemon: {e}"),
@@ -2495,4 +2572,17 @@ impl ExtensionHubClient {
         )
         .await
     }
+}
+
+/// Sends a reload request to all Chrome extension peers currently connected to `ExtensionRelayHub`.
+pub async fn reload_connected_extensions() -> AgyResult<Value> {
+    let Some(hub) = read_alive_hub_state().await else {
+        return Ok(json!({
+            "ok": false,
+            "hubAlive": false,
+            "reloadedCount": 0,
+            "message": "ExtensionRelayHub is not running or Chrome extension is not connected."
+        }));
+    };
+    hub_fetch(&hub, "/reload-extension", "POST", Some(&json!({})), 4000).await
 }

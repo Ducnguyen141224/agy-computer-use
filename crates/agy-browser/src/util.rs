@@ -349,3 +349,115 @@ pub fn normalize_key_part(part: &str) -> &str {
         other => other,
     }
 }
+
+/// Quotes a command-line argument according to Windows `CommandLineToArgvW` rules.
+pub(crate) fn quote_win_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.bytes().any(|b| matches!(b, b' ' | b'\t' | b'"')) {
+        return arg.to_string();
+    }
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        if ch == '\\' {
+            backslashes += 1;
+        } else if ch == '"' {
+            for _ in 0..(backslashes * 2 + 1) {
+                out.push('\\');
+            }
+            out.push('"');
+            backslashes = 0;
+        } else {
+            for _ in 0..backslashes {
+                out.push('\\');
+            }
+            backslashes = 0;
+            out.push(ch);
+        }
+    }
+    for _ in 0..(backslashes * 2) {
+        out.push('\\');
+    }
+    out.push('"');
+    out
+}
+
+/// Spawns a detached background process without inheriting any parent `stdout`/`stderr` pipes.
+pub(crate) fn spawn_detached_no_inherit(exe: &Path, args: &[&str]) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{
+            CreateProcessW, CREATE_NO_WINDOW, DETACHED_PROCESS, PROCESS_INFORMATION, STARTF_USESHOWWINDOW,
+            STARTUPINFOW,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+        use windows_core::{PCWSTR, PWSTR};
+
+        let exe_str = exe.to_string_lossy();
+        let mut cmdline = quote_win_arg(&exe_str);
+        for a in args {
+            cmdline.push(' ');
+            cmdline.push_str(&quote_win_arg(a));
+        }
+
+        let app_wide: Vec<u16> = exe_str.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut cmd_wide: Vec<u16> = cmdline.encode_utf16().chain(std::iter::once(0)).collect();
+        let startup = STARTUPINFOW {
+            cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+            dwFlags: STARTF_USESHOWWINDOW,
+            wShowWindow: SW_HIDE.0 as u16,
+            ..Default::default()
+        };
+        let mut proc_info = PROCESS_INFORMATION::default();
+        // SAFETY: `app_wide` and `cmd_wide` remain valid NUL-terminated UTF-16 buffers across
+        // `CreateProcessW`; `bInheritHandles = false` guarantees the detached daemon never holds
+        // parent stdout/stderr pipes open, and both returned handles are closed immediately.
+        unsafe {
+            CreateProcessW(
+                PCWSTR(app_wide.as_ptr()),
+                PWSTR(cmd_wide.as_mut_ptr()),
+                None,
+                None,
+                false,
+                CREATE_NO_WINDOW | DETACHED_PROCESS,
+                None,
+                PCWSTR::null(),
+                &startup,
+                &mut proc_info,
+            )
+            .map_err(|e| std::io::Error::other(format!("CreateProcessW failed: {e}")))?;
+            let _ = CloseHandle(proc_info.hThread);
+            let _ = CloseHandle(proc_info.hProcess);
+        }
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    {
+        use std::process::{Command, Stdio};
+        Command::new(exe)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quote_win_arg;
+
+    #[test]
+    fn quote_win_arg_handles_spaces_quotes_and_trailing_backslashes() {
+        assert_eq!(quote_win_arg("--extension-hub-daemon"), "--extension-hub-daemon");
+        assert_eq!(quote_win_arg(""), "\"\"");
+        assert_eq!(
+            quote_win_arg(r#"C:\Program Files\AGY\"#),
+            r#""C:\Program Files\AGY\\""#
+        );
+        assert_eq!(quote_win_arg(r#"say "hi""#), r#""say \"hi\"""#);
+    }
+}

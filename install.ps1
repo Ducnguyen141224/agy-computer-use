@@ -157,7 +157,9 @@ try {
         try { Set-Clipboard -Value $extDir } catch {}
         Write-Host "  Chrome Extension (1 lan duy nhat): Mo chrome://extensions -> Developer mode -> Load unpacked -> Ctrl+V ($extDir)"
     }
+    Write-Host "  Kiem tra nhanh (< 1s): agy-computer-use --self-test"
     Write-Host "  De cap nhat lan sau: chay `agy-computer-use --update` hoac nhap dup `capnhat.bat`."
+    Write-Host "  Tai lai Chrome Extension khi nang cap: chrome://extensions -> nut Reload (vong tron) hoac `agy-computer-use --reload-extension`."
     Write-Host "  Bam 'Refresh MCP servers' trong Antigravity de su dung ngay!"
     Write-Host ''
 } finally {

@@ -18,11 +18,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ducnguyen141224/agy-computer-use/releases"><img src="docs/assets/badges/release-rust.svg" alt="AGY Computer Use v1.5.5 Pure Rust"></a>
+  <a href="https://github.com/Ducnguyen141224/agy-computer-use/releases"><img src="docs/assets/badges/release-rust.svg" alt="AGY Computer Use v1.5.6 Pure Rust"></a>
   <a href="LICENSE"><img src="docs/assets/badges/license-mit.svg" alt="Giấy phép MIT"></a>
 </p>
 
-<p align="center"><strong>v1.5.5 Pure Rust</strong> · Bộ cài giao diện 1-click <code>Setup.exe</code> · Tự động cập nhật ngầm 100% · 20 công cụ MCP · Chuyển động 120–240 Hz không chớp · Local OCR ~7–54 ms · 100% trong RAM</p>
+<p align="center"><strong>v1.5.6 Pure Rust</strong> · Bộ cài giao diện 1-click <code>Setup.exe</code> · Tự động cập nhật ngầm 100% · 20 công cụ MCP · Chuyển động 120–240 Hz không chớp · Local OCR ~7–54 ms · 100% trong RAM</p>
 
 <p align="center">
   <a href="https://github.com/Ducnguyen141224/agy-computer-use/releases">Trang phát hành</a> ·

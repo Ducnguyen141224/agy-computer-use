@@ -110,6 +110,7 @@ struct TabMutState {
     managed: bool,
     claimed_user_tab: bool,
     keep_open: bool,
+    initial_url: Option<String>,
     extension_tab_id: Option<i64>,
     refs: HashMap<String, SavedRef>,
     ref_order: Vec<String>,
@@ -140,6 +141,7 @@ impl TabEntry {
                 managed,
                 claimed_user_tab: false,
                 keep_open: false,
+                initial_url: None,
                 extension_tab_id: None,
                 refs: HashMap::new(),
                 ref_order: Vec::new(),
@@ -2724,17 +2726,56 @@ impl BrowserController {
         }
 
         if op == "new" {
+            let target_url = browser_url(
+                args.get("url")
+                    .and_then(Value::as_str)
+                    .unwrap_or("about:blank"),
+            )?;
+            let want_keep_open = args.get("keep_open").and_then(Value::as_bool) == Some(true);
+
+            // Reuse an already-open managed work tab in the same session when retrying the same HTTP(S) URL
+            // (prevents duplicate tabs if a desktop_run workflow fails midway and retries `browser.openTab`).
+            if let Some(want_norm) = normalize_dedup_url(&target_url) {
+                let existing = self.open_tab_entries().into_iter().find(|entry| {
+                    if entry.page.is_closed() {
+                        return false;
+                    }
+                    let Ok(ts) = entry.state.lock() else {
+                        return false;
+                    };
+                    if !ts.managed || ts.claimed_user_tab {
+                        return false;
+                    }
+                    normalize_dedup_url(&entry.page.url()).as_deref() == Some(want_norm.as_str())
+                        || ts
+                            .initial_url
+                            .as_deref()
+                            .and_then(normalize_dedup_url)
+                            .as_deref()
+                            == Some(want_norm.as_str())
+                });
+                if let Some(reused) = existing {
+                    dispatched(Some(DEFAULT_BANNER_CAPTION.to_string())).await?;
+                    if want_keep_open {
+                        if let Ok(mut ts) = reused.state.lock() {
+                            ts.keep_open = true;
+                        }
+                    }
+                    let _ = reused.page.bring_to_front().await;
+                    let mut info = self.tab_info(&reused).await;
+                    if let Some(obj) = info.as_object_mut() {
+                        obj.insert("reused_tab".to_string(), Value::Bool(true));
+                    }
+                    return Ok(info);
+                }
+            }
+
             if self.open_tab_entries().len() >= 16 {
                 return Err(AgyError::new(
                     "TAB_LIMIT",
                     "Close an owned tab before opening another.",
                 ));
             }
-            let target_url = browser_url(
-                args.get("url")
-                    .and_then(Value::as_str)
-                    .unwrap_or("about:blank"),
-            )?;
             dispatched(Some(DEFAULT_BANNER_CAPTION.to_string())).await?;
 
             let (conn, starter_tid, attached, headless, attached_sessions) = {
@@ -2864,8 +2905,9 @@ impl BrowserController {
                 *g = None;
             }
 
-            if args.get("keep_open").and_then(Value::as_bool) == Some(true) {
-                if let Ok(mut ts) = new_entry.state.lock() {
+            if let Ok(mut ts) = new_entry.state.lock() {
+                ts.initial_url = Some(target_url.clone());
+                if args.get("keep_open").and_then(Value::as_bool) == Some(true) {
                     ts.keep_open = true;
                 }
             }
@@ -7626,5 +7668,43 @@ fn natural_profile_dir_cmp(a: &str, b: &str) -> std::cmp::Ordering {
             _ => a.cmp(b),
         },
         _ => a.cmp(b),
+    }
+}
+
+/// Normalizes an HTTP(S) URL for within-session work-tab deduplication.
+fn normalize_dedup_url(raw: &str) -> Option<String> {
+    let url = Url::parse(raw).ok()?;
+    let scheme = url.scheme();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let host_raw = url.host_str()?.to_ascii_lowercase();
+    let host = host_raw.strip_prefix("www.").unwrap_or(&host_raw);
+    let port_str = url.port().map(|p| format!(":{p}")).unwrap_or_default();
+    let path = url.path().trim_end_matches('/');
+    let query_str = url.query().map(|q| format!("?{q}")).unwrap_or_default();
+    let frag_str = url
+        .fragment()
+        .filter(|f| !f.is_empty())
+        .map(|f| format!("#{}", f.trim_end_matches('/')))
+        .unwrap_or_default();
+    Some(format!("{scheme}://{host}{port_str}{path}{query_str}{frag_str}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_dedup_url;
+
+    #[test]
+    fn normalize_dedup_url_handles_www_trailing_slash_and_queries() {
+        assert_eq!(normalize_dedup_url("about:blank"), None);
+        assert_eq!(
+            normalize_dedup_url("https://www.facebook.com/"),
+            normalize_dedup_url("https://facebook.com")
+        );
+        assert_ne!(
+            normalize_dedup_url("http://127.0.0.1:8080/main?tab=A"),
+            normalize_dedup_url("http://127.0.0.1:8080/main?tab=B")
+        );
     }
 }

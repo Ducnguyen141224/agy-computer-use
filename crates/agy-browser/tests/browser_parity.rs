@@ -2605,18 +2605,57 @@ async fn live_headless_existing_cdp_connection_reuse_claim_tab_handoff_and_profi
     assert_eq!(good_claim["data"]["claimed_user_tab"], true);
     assert_eq!(good_claim["data"]["keep_open"], true);
 
-    // Open an agent work tab & mark it deliverable, plus an ephemeral work tab that should close on end
+    // Open an agent work tab & mark it deliverable; retrying `new` on the same URL reuses the existing tab instead of spawning duplicates
+    let deliv_url = format!("{}/next?tab=Deliverable", fixture.base_url);
     let deliv_tab = controller
         .request(
             "browser_tabs",
             &json!({
                 "operation": "new",
-                "url": format!("{}/next?tab=Deliverable", fixture.base_url)
+                "url": &deliv_url
             }),
             None,
         )
         .await;
-    let deliv_id = deliv_tab["data"]["tab_id"].as_str().unwrap();
+    let deliv_id = deliv_tab["data"]["tab_id"].as_str().unwrap().to_string();
+    let reused_tab_2 = controller
+        .request(
+            "browser_tabs",
+            &json!({
+                "operation": "new",
+                "url": &deliv_url,
+                "keep_open": true
+            }),
+            None,
+        )
+        .await;
+    assert_eq!(reused_tab_2["ok"], true);
+    assert_eq!(reused_tab_2["data"]["tab_id"].as_str().unwrap(), deliv_id);
+    assert_eq!(reused_tab_2["data"]["reused_tab"], true);
+    assert_eq!(reused_tab_2["data"]["keep_open"], true);
+    let reused_tab_3 = controller
+        .request(
+            "browser_tabs",
+            &json!({
+                "operation": "new",
+                "url": &deliv_url
+            }),
+            None,
+        )
+        .await;
+    assert_eq!(reused_tab_3["ok"], true);
+    assert_eq!(reused_tab_3["data"]["tab_id"].as_str().unwrap(), deliv_id);
+    assert_eq!(reused_tab_3["data"]["reused_tab"], true);
+    let listed_tabs = controller
+        .request("browser_tabs", &json!({ "operation": "list" }), None)
+        .await;
+    let same_url_count = listed_tabs["data"]["tabs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["url"].as_str() == Some(deliv_url.as_str()))
+        .count();
+    assert_eq!(same_url_count, 1, "expected deduplicated work tab count == 1");
     let marked = controller
         .request(
             "browser_tabs",

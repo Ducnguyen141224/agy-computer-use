@@ -408,6 +408,12 @@ pub const BOOTSTRAP_JS: &str = r#"
       return matches[0];
     };
 
+    bApi.best = (source, filter = {}) => {
+      const matches = bApi.all(source, bag({ exact: false, enabled: true, occluded: false }, filter));
+      if (matches.length === 0) throw new ErrorCtor('browser.best() found no enabled visible candidate.');
+      return matches[0];
+    };
+
     const toBrowserTarget = target => {
       if (typeof target === 'string') {
         if (reTest(BROWSER_REF_RE, target)) return { ref: target };
@@ -458,16 +464,34 @@ pub const BOOTSTRAP_JS: &str = r#"
       if (!globalThis.state || typeof globalThis.state !== 'object') globalThis.state = objCreate(null);
       if (!globalThis.state.__tabs) globalThis.state.__tabs = objCreate(null);
       globalThis.state.__tabs[id] = { id };
+      let latestMeta = meta ?? (typeof tabIdOrObj === 'object' ? tabIdOrObj : null);
+      const syncMeta = res => {
+        if (res && typeof res === 'object') {
+          const nextUrl = own(res, 'url');
+          const nextTitle = own(res, 'title');
+          if (typeof nextUrl === 'string' || typeof nextTitle === 'string') {
+            latestMeta = bag(
+              latestMeta ?? {},
+              typeof nextUrl === 'string' ? { url: nextUrl } : {},
+              typeof nextTitle === 'string' ? { title: nextTitle } : {}
+            );
+          }
+        }
+        return res;
+      };
       const tab = objCreate(null);
       tab.id = id;
       tab.tab_id = id;
-      tab.info = meta ?? (typeof tabIdOrObj === 'object' ? tabIdOrObj : null);
-      tab.snapshot = (o = {}) => bApi.read(bag({ tab_id: id, operation: 'snapshot', include_text: false }, o));
-      tab.tree = (o = {}) => bApi.tree(id, o);
-      tab.text = (o = {}) => bApi.read(bag({ tab_id: id, operation: 'text' }, o));
+      tab.info = latestMeta;
+      tab.url = () => (latestMeta && typeof latestMeta.url === 'string' ? latestMeta.url : null);
+      tab.title = () => (latestMeta && typeof latestMeta.title === 'string' ? latestMeta.title : null);
+      tab.snapshot = (o = {}) => syncMeta(bApi.read(bag({ tab_id: id, operation: 'snapshot', include_text: false }, o)));
+      tab.tree = (o = {}) => syncMeta(bApi.tree(id, o));
+      tab.text = (o = {}) => syncMeta(bApi.read(bag({ tab_id: id, operation: 'text' }, o)));
       tab.ocr = (o = {}) => bApi.ocr(id, o);
       tab.all = (filter = {}, snap = null) => bApi.all(snap ?? id, filter);
       tab.one = (filter, snap = null) => bApi.one(snap ?? id, filter);
+      tab.best = (filter = {}, snap = null) => bApi.best(snap ?? id, filter);
       tab.click = (target, o = {}) => bApi.click(id, target, o);
       tab.clickOcr = (text, o = {}) => bApi.clickOcr(id, text, o);
       tab.clickText = tab.clickOcr;
@@ -481,7 +505,7 @@ pub const BOOTSTRAP_JS: &str = r#"
       tab.scroll = (direction = 'down', pixels = 600, target = null) => bApi.act(bag({ tab_id: id, action: 'scroll', direction, pixels }, target ? toBrowserTarget(target) : {}));
       tab.wait = spec => bApi.wait(bag({ tab_id: id }, spec));
       tab.sleep = ms => api.sleep(ms);
-      tab.goto = (url, o = {}) => bApi.tabs(bag({ operation: 'navigate', tab_id: id, url: StringCtor(url) }, o));
+      tab.goto = (url, o = {}) => syncMeta(bApi.tabs(bag({ operation: 'navigate', tab_id: id, url: StringCtor(url) }, o)));
       tab.markDeliverable = (keepOpen = true) => bApi.tabs({ operation: 'mark_deliverable', tab_id: id, keep_open: BooleanCtor(keepOpen) });
       tab.close = () => bApi.tabs({ operation: 'close', tab_id: id });
       return freeze(tab);

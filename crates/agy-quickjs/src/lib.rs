@@ -1004,4 +1004,106 @@ mod tests {
         assert_eq!(interrupted["execution_status"], "failed");
         assert_eq!(interrupted["error"]["code"], "CANCELLED");
     }
+
+    #[test]
+    fn quickjs_tab_url_title_best_and_8000_char_emit_budget_work() {
+        let calls: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+        let calls_cb = Arc::clone(&calls);
+        let runtime = WorkflowRuntime::new();
+
+        let res = runtime.run(
+            r#"
+            const tab = browser.openTab('https://example.com/start');
+            const initialUrl = tab.url();
+            const initialTitle = tab.title();
+            const bestBtn = tab.best({ name: 'submit' });
+            tab.goto('https://example.com/next');
+            const nextUrl = tab.url();
+            const nextTitle = tab.title();
+            return {
+              initialUrl,
+              initialTitle,
+              bestRef: bestBtn.ref,
+              nextUrl,
+              nextTitle
+            };
+            "#,
+            RunOptions::with_timeout_ms(4000),
+            move |method, args_json| {
+                let args: Value = serde_json::from_str(args_json).expect("valid args");
+                calls_cb.lock().unwrap().push((method.to_string(), args.clone()));
+                if method == "browser:tabs"
+                    && args.get("operation").and_then(Value::as_str) == Some("new")
+                {
+                    return ok_envelope(json!({
+                        "tab_id": "tab-88",
+                        "url": "https://example.com/start",
+                        "title": "Start Page"
+                    }));
+                }
+                if method == "browser:tabs"
+                    && args.get("operation").and_then(Value::as_str) == Some("navigate")
+                {
+                    return ok_envelope(json!({
+                        "tab_id": "tab-88",
+                        "url": "https://example.com/next",
+                        "title": "Next Page"
+                    }));
+                }
+                if method == "browser:read" {
+                    return ok_envelope(json!({
+                        "url": "https://example.com/start",
+                        "title": "Start Page",
+                        "items": [
+                            { "ref": "b1", "role": "button", "name": "Submit Form", "disabled": false, "occluded": false },
+                            { "ref": "b2", "role": "button", "name": "Hidden Submit", "disabled": false, "occluded": true }
+                        ]
+                    }));
+                }
+                ok_envelope(json!({}))
+            },
+        );
+        assert!(res.ok, "unexpected failure: {res:?}");
+        assert_eq!(
+            res.value,
+            Some(json!({
+                "initialUrl": "https://example.com/start",
+                "initialTitle": "Start Page",
+                "bestRef": "b1",
+                "nextUrl": "https://example.com/next",
+                "nextTitle": "Next Page"
+            }))
+        );
+        runtime.close();
+
+        // Emit budget allows ~5500 chars cleanly and explains 8000-char limit when exceeded
+        let pool = Arc::new(WorkflowPool::new());
+        let backend = MockBackend::new();
+        backend.browser_scoped.store(true, Ordering::SeqCst);
+        let contexts = Arc::new(Mutex::new(TaskContextStore::new()));
+
+        let ok_emit = pool
+            .execute_desktop_run(
+                &json!({ "code": "browser.emit('a'.repeat(5500)); return true;" }),
+                Arc::clone(&backend),
+                Arc::clone(&contexts),
+                None,
+            )
+            .unwrap();
+        assert_eq!(ok_emit["execution_status"], "completed");
+
+        let over_emit = pool
+            .execute_desktop_run(
+                &json!({ "code": "browser.emit('a'.repeat(8500)); return true;" }),
+                Arc::clone(&backend),
+                Arc::clone(&contexts),
+                None,
+            )
+            .unwrap();
+        assert_eq!(over_emit["execution_status"], "failed");
+        assert!(over_emit["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("8000"));
+    }
 }

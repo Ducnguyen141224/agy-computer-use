@@ -14,7 +14,7 @@ pub const DEFAULT_MAX_STEPS: usize = 30;
 pub const MAX_STEPS_LIMIT: usize = 120;
 pub const MAX_STEP_ARGS_CHARS: usize = 120_000;
 pub const MAX_EMIT_COUNT: usize = 8;
-pub const MAX_EMIT_CHARS: usize = 4_000;
+pub const MAX_EMIT_CHARS: usize = 8_000;
 pub const MAX_WORKFLOW_ARTIFACTS: usize = 2;
 
 const DESKTOP_READ_OPERATIONS: &[&str] = &[
@@ -370,7 +370,7 @@ impl WorkflowPool {
     /// Executes a `desktop_run` MCP tool call with 100% behavioral parity to `DesktopController.#run`:
     /// - Validates `desktop_run` schema (`code`, `max_steps` 1..=120 default 30, `timeout_ms` 100..=90000 default 25000).
     /// - Synchronizes session ID & native input lease in desktop mode, or uses `"__browser__"` namespace in browser scope.
-    /// - Enforces step limit, emit budget (<= 8 emits, <= 4000 JSON chars each), image budget (<= 2 captures, stripping
+    /// - Enforces step limit, emit budget (<= 8 emits, <= 8000 JSON chars each), image budget (<= 2 captures, stripping
     ///   `image` bytes into `artifacts` + `image_index`), scope isolation, lifecycle call blocking, and failed-postcondition
     ///   `WORKFLOW_HALTED` latching even when guest JS wraps calls in `try/catch`.
     /// - Preserves `state` across successful runs and resets the runtime cleanly on any failure, timeout, cancellation, or lost lease.
@@ -735,7 +735,9 @@ fn dispatch_workflow_step(
         };
         let mut tr = trackers.lock().unwrap_or_else(|e| e.into_inner());
         if utf16_len(&emit_json) > MAX_EMIT_CHARS || tr.emitted.len() >= MAX_EMIT_COUNT {
-            let err = AgyError::invalid_argument("Emit budget exceeded.");
+            let err = AgyError::invalid_argument(
+                "Emit budget exceeded (max 8 emits, max 8000 JSON chars per emit). Summarize/filter in JS before calling emit().",
+            );
             tr.latch = Some(err.clone());
             return err_envelope(&err);
         }

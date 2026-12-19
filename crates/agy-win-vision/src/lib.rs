@@ -16,8 +16,8 @@ pub use canvas::{
 pub use capture::{
     capture_print_window, capture_screen_bitblt, capture_window_region_in_ram,
     capture_window_wgc_or_printwindow, dispose_shared_d3d11, fuse_and_annotate_som,
-    wgc_is_supported, CaptureRecord, CaptureStore, MarkEntry, UiaMarkInput, CAPTURE_TTL,
-    MAX_CAPTURE_PIXELS, MAX_STORED_CAPTURES,
+    warm_wgc_slot_count, wgc_is_supported, CaptureRecord, CaptureStore, MarkEntry, UiaMarkInput,
+    CAPTURE_TTL, MAX_CAPTURE_PIXELS, MAX_STORED_CAPTURES,
 };
 pub use hooks::{
     control_scope_suffix, ensure_interactive_desktop, is_interactive_desktop, InputLease,
@@ -395,23 +395,26 @@ mod tests {
             prev = v;
         }
 
-        // 2. Duration bounds: desktop 52..=165ms, browser virtual 42..=135ms
+        // 2. Duration bounds: desktop 38..=120ms, browser virtual 28..=95ms
         let d_short_desk = compute_glide_duration_ms(5.0, 28.0, 1.0, false);
         let d_long_desk = compute_glide_duration_ms(4000.0, 16.0, 1.0, false);
-        assert!((52.0..=165.0).contains(&d_short_desk));
-        assert!((52.0..=165.0).contains(&d_long_desk));
+        assert!((38.0..=120.0).contains(&d_short_desk));
+        assert!((38.0..=120.0).contains(&d_long_desk));
         assert!(d_long_desk > d_short_desk);
 
         let d_short_virt = compute_glide_duration_ms(5.0, 28.0, 1.0, true);
         let d_long_virt = compute_glide_duration_ms(4000.0, 16.0, 1.0, true);
-        assert!((42.0..=135.0).contains(&d_short_virt));
-        assert!((42.0..=135.0).contains(&d_long_virt));
+        assert!((28.0..=95.0).contains(&d_short_virt));
+        assert!((28.0..=95.0).contains(&d_long_virt));
         assert!(d_long_virt < d_long_desk);
 
-        // 3. 2D Minimum-Jerk + lateral bow + mid-flight C2 retargeting
+        // 3. 2D Minimum-Jerk + lateral bow + mid-flight C2 retargeting + closeEnough arrival
         let mut traj = MinimumJerkTrajectory::new(PointF::new(100.0, 200.0));
         let dur_ms = traj.retarget(PointF::new(700.0, 200.0), 1000.0, false, 28.0, 1.0, false);
-        assert!((52..=165).contains(&dur_ms));
+        assert!((38..=120).contains(&dur_ms));
+        let close_ms = traj.close_enough_wait_ms();
+        assert!(close_ms < dur_ms && close_ms > 0);
+        assert!(minimum_jerk_scalar(0.80) > 0.94);
 
         let s0 = traj.sample(1000.0);
         assert!((s0.position.x - 100.0).abs() < 1e-4);
@@ -440,7 +443,7 @@ mod tests {
             1.0,
             false,
         );
-        assert!(dur2 >= 52);
+        assert!(dur2 >= 38);
         let after_retarget = traj.sample(retarget_t);
         assert!((before_retarget.position.x - after_retarget.position.x).abs() < 1e-3);
         assert!((before_retarget.position.y - after_retarget.position.y).abs() < 1e-3);
@@ -984,8 +987,10 @@ mod tests {
         use std::sync::atomic::Ordering;
         use windows::Win32::Foundation::HINSTANCE;
         use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::Graphics::Gdi::UpdateWindow;
         use windows::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, GetWindowDisplayAffinity, ShowWindow,
+            CreateWindowExW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
+            GetWindowDisplayAffinity, PeekMessageW, ShowWindow, TranslateMessage, MSG, PM_REMOVE,
             SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
             WS_POPUP,
         };
@@ -1035,6 +1040,15 @@ mod tests {
             )
             .expect("should create temporary Win32 fixture window");
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = UpdateWindow(hwnd);
+            let mut msg = MSG::default();
+            for _ in 0..16 {
+                if !PeekMessageW(&mut msg, hwnd, 0, 0, PM_REMOVE).as_bool() {
+                    break;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
 
             let wr = window_rect(hwnd).unwrap();
             let cap = engine
@@ -1095,6 +1109,31 @@ mod tests {
                 )
                 .unwrap_err();
             assert_eq!(consumed_err.code, "STALE_CAPTURE");
+
+            // Repeat WGC capture reuses the warm slot and disposes cleanly
+            if wgc_is_supported() {
+                let mut target_hwnd = hwnd;
+                let b1 = capture_window_wgc_or_printwindow(target_hwnd, 2200).unwrap();
+                let mut slots_after_1 = warm_wgc_slot_count();
+                if slots_after_1 == 0 {
+                    let fg = GetForegroundWindow();
+                    if !fg.0.is_null() {
+                        target_hwnd = fg;
+                        let _ = capture_window_wgc_or_printwindow(target_hwnd, 2200);
+                        slots_after_1 = warm_wgc_slot_count();
+                    }
+                }
+                if slots_after_1 >= 1 {
+                    let b_first = capture_window_wgc_or_printwindow(target_hwnd, 2200).unwrap();
+                    let b_second = capture_window_wgc_or_printwindow(target_hwnd, 2200).unwrap();
+                    assert_eq!(b_first.width, b_second.width);
+                    assert_eq!(b_first.height, b_second.height);
+                    dispose_shared_d3d11();
+                    assert_eq!(warm_wgc_slot_count(), 0);
+                } else {
+                    assert!(b1.width > 0 && b1.height > 0);
+                }
+            }
 
             let _ = DestroyWindow(hwnd);
         }

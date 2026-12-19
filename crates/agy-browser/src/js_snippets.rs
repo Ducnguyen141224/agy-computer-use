@@ -916,3 +916,60 @@ pub const SELECT_OPTION_FN: &str = r#"function(args) {
   el.dispatchEvent(new Event('change', { bubbles: true }));
   return { ok: true, value: el.value };
 }"#;
+
+/// Checks Shadow-DOM-piercing hittability of an element's center, centering it if covered by a sticky bar,
+/// and reports whether a blocking modal dialog vs lightweight overlay is obstructing pointer input.
+pub const CLICK_HITTABILITY_OR_FALLBACK_FN: &str = r#"function(args) {
+  const el = this;
+  if (!el || !el.isConnected) return { state: 'detached' };
+  const deepPoint = (x, y) => {
+    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return null;
+    let hit = document.elementFromPoint(x, y);
+    const seen = new Set();
+    while (hit && hit.shadowRoot && !seen.has(hit)) {
+      seen.add(hit);
+      const inner = hit.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === hit) break;
+      hit = inner;
+    }
+    return hit;
+  };
+  const nextParent = n => n ? (n.parentElement || (n.getRootNode?.() instanceof ShadowRoot ? n.getRootNode().host : null)) : null;
+  const checkHit = () => {
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return { hit: false, modalBlocked: false, box: null };
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const hit = deepPoint(cx, cy);
+    if (!hit) return { hit: false, modalBlocked: false, box: { x: r.x, y: r.y, width: r.width, height: r.height } };
+    for (let cur = hit; cur; cur = nextParent(cur)) {
+      if (cur === el) return { hit: true, modalBlocked: false, box: { x: r.x, y: r.y, width: r.width, height: r.height } };
+    }
+    const lbl = hit.closest?.('label');
+    if (lbl && (lbl.control === el || lbl.contains(el))) {
+      return { hit: true, modalBlocked: false, box: { x: r.x, y: r.y, width: r.width, height: r.height } };
+    }
+    const modal = hit.closest?.('[role="dialog"], [aria-modal="true"]');
+    const modalBlocked = !!(modal && !modal.contains(el));
+    return { hit: false, modalBlocked, box: { x: r.x, y: r.y, width: r.width, height: r.height } };
+  };
+  let res = checkHit();
+  if (!res.hit && !res.modalBlocked && args?.centerScroll !== false) {
+    try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
+    res = checkHit();
+  }
+  return res;
+}"#;
+
+/// Programmatic click fallback used when a non-modal sticky header/banner obscures pointer hit-testing.
+pub const PROGRAMMATIC_CLICK_FN: &str = r#"function() {
+  const el = this;
+  if (!el || !el.isConnected) return { ok: false, state: 'detached' };
+  try { el.focus?.({ preventScroll: true }); } catch {}
+  try {
+    if (typeof el.click === 'function') el.click();
+    else el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+}"#;

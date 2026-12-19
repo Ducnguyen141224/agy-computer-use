@@ -422,14 +422,29 @@ impl DesktopEngine {
             ));
         }
 
+        let mut root_children_preloaded = false;
         let root = if let Some(ref re) = root_entry {
-            re.element
-                .build_updated_cache(&self.uia)
-                .map_err(|e| e.into_agy_error("not_sent"))?
+            match re.element.build_children_cache(&self.uia) {
+                Ok(el) => {
+                    root_children_preloaded = true;
+                    el
+                }
+                Err(_) => re
+                    .element
+                    .build_updated_cache(&self.uia)
+                    .map_err(|e| e.into_agy_error("not_sent"))?,
+            }
         } else {
-            self.uia
-                .from_handle_cached(window.handle)
-                .map_err(|e| e.into_agy_error("not_sent"))?
+            match self.uia.from_handle_children_cached(window.handle) {
+                Ok(el) => {
+                    root_children_preloaded = true;
+                    el
+                }
+                Err(_) => self
+                    .uia
+                    .from_handle_cached(window.handle)
+                    .map_err(|e| e.into_agy_error("not_sent"))?,
+            }
         };
         let root_chain = root_entry
             .as_ref()
@@ -544,14 +559,49 @@ impl DesktopEngine {
                 }
             };
 
-            let mut child_opt = match self.uia.first_child_cached(&element) {
-                Ok(c) => c,
-                Err(_) => {
-                    complete = false;
-                    continue;
+            // Batch-fetch direct ControlView children with all 10 cached properties in one COM RPC
+            // when expanding (`level < depth`), falling back to `first_child_cached` + `next_sibling_cached`
+            // for legacy proxies. At `level >= depth` we only check `first_child_cached` to set `more`.
+            let (batched_children, has_children) = if level < depth {
+                let batch_res = if level == 0 && root_children_preloaded {
+                    element.cached_children()
+                } else {
+                    element
+                        .build_children_cache(&self.uia)
+                        .and_then(|el| el.cached_children())
+                };
+                match batch_res {
+                    Ok(kids) => {
+                        let any = !kids.is_empty();
+                        (Some(kids), any)
+                    }
+                    Err(crate::uia::UiaError::ElementNotAvailable) => {
+                        complete = false;
+                        continue;
+                    }
+                    Err(_) => (None, false),
                 }
+            } else {
+                (None, false)
             };
-            let more = child_opt.is_some() && level >= depth;
+
+            let fallback_first_child = if batched_children.is_none() {
+                match self.uia.first_child_cached(&element) {
+                    Ok(c) => c,
+                    Err(_) => {
+                        complete = false;
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+            let any_child = if batched_children.is_some() {
+                has_children
+            } else {
+                fallback_first_child.is_some()
+            };
+            let more = any_child && level >= depth;
 
             let extra_ok = if find {
                 match extra_filters(&element, args, exact, &mut complete) {
@@ -672,7 +722,7 @@ impl DesktopEngine {
             }
 
             if level >= depth {
-                if child_opt.is_some() {
+                if any_child {
                     complete = false;
                 }
                 continue;
@@ -711,25 +761,55 @@ impl DesktopEngine {
                 }))
             };
 
-            while let Some(child) = child_opt {
-                if queue.len() + visited >= 700
-                    || stopwatch.elapsed() > Duration::from_millis(budget_ms)
-                {
-                    complete = false;
-                    break;
-                }
-                queue.push_back((
-                    child.clone(),
-                    level + 1,
-                    next_indent,
-                    next_context.clone(),
-                    child_chain.clone(),
-                ));
-                match self.uia.next_sibling_cached(&child) {
-                    Ok(next) => child_opt = next,
-                    Err(_) => {
+            // Prune empty offscreen wrapper containers that cannot affect interactive observation.
+            let prune_empty_wrapper = (!find || interactive_only)
+                && level > 1
+                && snap.is_offscreen
+                && snap.bounding_rect.is_empty()
+                && element_name.trim().is_empty()
+                && matches!(element_role, "group" | "pane" | "custom");
+            if prune_empty_wrapper {
+                continue;
+            }
+
+            if let Some(kids) = batched_children {
+                for child in kids {
+                    if queue.len() + visited >= 700
+                        || stopwatch.elapsed() > Duration::from_millis(budget_ms)
+                    {
                         complete = false;
                         break;
+                    }
+                    queue.push_back((
+                        child,
+                        level + 1,
+                        next_indent,
+                        next_context.clone(),
+                        child_chain.clone(),
+                    ));
+                }
+            } else {
+                let mut child_opt = fallback_first_child;
+                while let Some(child) = child_opt {
+                    if queue.len() + visited >= 700
+                        || stopwatch.elapsed() > Duration::from_millis(budget_ms)
+                    {
+                        complete = false;
+                        break;
+                    }
+                    queue.push_back((
+                        child.clone(),
+                        level + 1,
+                        next_indent,
+                        next_context.clone(),
+                        child_chain.clone(),
+                    ));
+                    match self.uia.next_sibling_cached(&child) {
+                        Ok(next) => child_opt = next,
+                        Err(_) => {
+                            complete = false;
+                            break;
+                        }
                     }
                 }
             }

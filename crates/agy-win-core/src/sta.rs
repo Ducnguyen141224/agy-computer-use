@@ -9,7 +9,7 @@ use agy_protocol::{AgyError, AgyResult, HostBridge, NoopVisionHooks, VisionHooks
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
@@ -502,6 +502,7 @@ pub struct WinCoreService {
     dispatch_gate: Mutex<Sender<StaCommand>>,
     worker: Mutex<Option<JoinHandle<()>>>,
     generation: AtomicU64,
+    poisoned: Arc<AtomicBool>,
 }
 
 impl WinCoreService {
@@ -595,6 +596,7 @@ impl WinCoreService {
                 dispatch_gate: Mutex::new(cmd_tx),
                 worker: Mutex::new(Some(worker)),
                 generation: AtomicU64::new(1),
+                poisoned: Arc::new(AtomicBool::new(false)),
             }),
             Ok(Err(e)) => Err(e),
             Err(_) => Err(AgyError::new(
@@ -628,12 +630,26 @@ impl WinCoreService {
         args: &Value,
         hooks: &dyn VisionHooks,
     ) -> AgyResult<Value> {
+        if self.poisoned.load(Ordering::Acquire) {
+            return Err(AgyError::new(
+                "UI_THREAD_CLOSED",
+                "STA worker was recycled after a target UI timeout.",
+            ));
+        }
+
         let tx_guard = self.dispatch_gate.lock().map_err(|_| {
             AgyError::new("UI_THREAD_CLOSED", "WinCoreService dispatch lock poisoned.")
         })?;
 
         let (step_tx, step_rx) = mpsc::channel::<WorkerStep>();
         let (reply_tx, reply_rx) = mpsc::channel::<HookReply>();
+
+        let watchdog_budget_ms = args
+            .get("timeout_ms")
+            .and_then(Value::as_u64)
+            .map(|t| (t.clamp(100, 60_000) + 6_000).max(20_000))
+            .unwrap_or(20_000);
+        let watchdog_timeout = Duration::from_millis(watchdog_budget_ms);
 
         tx_guard
             .send(StaCommand::Dispatch {
@@ -645,9 +661,22 @@ impl WinCoreService {
             .map_err(|_| AgyError::new("UI_THREAD_CLOSED", "STA message loop has closed."))?;
 
         loop {
-            let step = step_rx.recv().map_err(|_| {
-                AgyError::new("UI_THREAD_CLOSED", "STA worker exited unexpectedly.")
-            })?;
+            let step = match step_rx.recv_timeout(watchdog_timeout) {
+                Ok(s) => s,
+                Err(RecvTimeoutError::Timeout) => {
+                    self.poisoned.store(true, Ordering::Release);
+                    return Err(AgyError::new(
+                        "UI_THREAD_CLOSED",
+                        "Target application stopped responding to UIA within timeout; STA worker recycled.",
+                    ));
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(AgyError::new(
+                        "UI_THREAD_CLOSED",
+                        "STA worker exited unexpectedly.",
+                    ));
+                }
+            };
             match step {
                 WorkerStep::CallHook(call) => {
                     let reply = match call {
@@ -720,6 +749,13 @@ impl HostBridge for WinCoreService {
 
 impl Drop for WinCoreService {
     fn drop(&mut self) {
+        if self.poisoned.load(Ordering::Acquire) {
+            // Do not block shutdown waiting for an abandoned STA thread stuck inside a hung app.
+            if let Ok(mut worker_opt) = self.worker.lock() {
+                let _ = worker_opt.take();
+            }
+            return;
+        }
         if let Ok(tx) = self.dispatch_gate.lock() {
             let _ = tx.send(StaCommand::Shutdown);
         }
@@ -734,5 +770,22 @@ impl Drop for WinCoreService {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poisoned_sta_service_fails_fast_and_drops_without_blocking() {
+        let hooks: Arc<dyn VisionHooks> = Arc::new(NoopVisionHooks::new());
+        let svc = WinCoreService::new_for_current_desktop_testing(hooks).unwrap();
+        svc.poisoned.store(true, Ordering::Release);
+        let err = svc.dispatch("windows", &json!({})).unwrap_err();
+        assert_eq!(err.code, "UI_THREAD_CLOSED");
+        let start = Instant::now();
+        drop(svc);
+        assert!(start.elapsed() < Duration::from_millis(250));
     }
 }

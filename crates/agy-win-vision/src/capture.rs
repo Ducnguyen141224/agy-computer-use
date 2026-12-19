@@ -25,6 +25,7 @@ use windows::Graphics::Capture::{
 };
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
+use windows::Graphics::SizeInt32;
 use windows::Win32::Foundation::{BOOL, HANDLE, HWND, LPARAM};
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0,
@@ -51,18 +52,41 @@ use windows_core::{Interface, HSTRING};
 pub const MAX_CAPTURE_PIXELS: i64 = 16_000_000;
 pub const CAPTURE_TTL: Duration = Duration::from_secs(10);
 pub const MAX_STORED_CAPTURES: usize = 8;
+const MAX_WARM_WGC_SLOTS: usize = 4;
+const WARM_WGC_IDLE_TTL: Duration = Duration::from_secs(15);
+const WGC_FRAME_POOL_BUFFERS: i32 = 2;
 
-// --- Persistent D3D11 + WinRT `Windows.Graphics.Capture` Engine ---
+// --- Persistent D3D11 + Warm WinRT `Windows.Graphics.Capture` Engine ---
+
+struct WarmWgcSlot {
+    hwnd_raw: isize,
+    size: SizeInt32,
+    item: GraphicsCaptureItem,
+    pool: Direct3D11CaptureFramePool,
+    session: GraphicsCaptureSession,
+    arrived: Arc<(Mutex<bool>, Condvar)>,
+    staging: Option<(u32, u32, ID3D11Texture2D)>,
+    last_bitmap: RawBitmap,
+    last_used: Instant,
+}
+
+impl Drop for WarmWgcSlot {
+    fn drop(&mut self) {
+        let _ = self.session.Close();
+        let _ = self.pool.Close();
+    }
+}
 
 struct SharedD3d11State {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     win_device: IDirect3DDevice,
+    warm_slots: Vec<WarmWgcSlot>,
 }
 
 // SAFETY: `ID3D11Device` and `CreateDirect3D11DeviceFromDXGIDevice`'s `IDirect3DDevice` are agile/free-threaded,
-// and `ID3D11DeviceContext` is strictly serialized behind `SHARED_D3D11`'s `Mutex` lock (`d3d11_gate`) so it is
-// never accessed concurrently by more than one thread.
+// and `ID3D11DeviceContext` plus cached `WarmWgcSlot` pools/staging textures are strictly serialized behind
+// `SHARED_D3D11`'s `Mutex` lock (`d3d11_gate`) so they are never accessed concurrently by more than one thread.
 unsafe impl Send for SharedD3d11State {}
 
 static SHARED_D3D11: OnceLock<Mutex<Option<SharedD3d11State>>> = OnceLock::new();
@@ -80,6 +104,15 @@ pub fn dispose_shared_d3d11() {
     if let Ok(mut guard) = d3d11_gate().lock() {
         *guard = None;
     }
+}
+
+/// Returns the number of currently cached warm WGC window capture sessions.
+pub fn warm_wgc_slot_count() -> usize {
+    d3d11_gate()
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|s| s.warm_slots.len()))
+        .unwrap_or(0)
 }
 
 fn ensure_shared_d3d11(
@@ -172,6 +205,7 @@ fn ensure_shared_d3d11(
             device: device.clone(),
             context: context.clone(),
             win_device: win_device.clone(),
+            warm_slots: Vec::with_capacity(MAX_WARM_WGC_SLOTS),
         });
         Ok((device, context, win_device))
     }
@@ -222,10 +256,11 @@ fn create_wgc_item_for_monitor(hmonitor: HMONITOR) -> AgyResult<GraphicsCaptureI
     }
 }
 
-fn read_wgc_frame(
+fn read_wgc_frame_with_staging(
     frame: &Direct3D11CaptureFrame,
     device: &ID3D11Device,
     context: &ID3D11DeviceContext,
+    staging_cache: &mut Option<(u32, u32, ID3D11Texture2D)>,
 ) -> AgyResult<RawBitmap> {
     let surface = frame.Surface().map_err(|e| {
         AgyError::new(
@@ -246,8 +281,9 @@ fn read_wgc_frame(
         )
     })?;
 
-    // SAFETY: Extracts the underlying `ID3D11Texture2D`, copies it into a CPU-readable staging texture,
-    // maps row pitch safely into a `Vec<u8>`, and unmaps before releasing the staging texture.
+    // SAFETY: Extracts the underlying `ID3D11Texture2D`, copies it into a reusable CPU-readable
+    // staging texture (reallocating only when dimensions change), maps row pitch safely into `Vec<u8>`,
+    // and unmaps before returning.
     unsafe {
         let texture: ID3D11Texture2D = access.GetInterface().map_err(|e| {
             AgyError::new(
@@ -257,28 +293,40 @@ fn read_wgc_frame(
         })?;
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         texture.GetDesc(&mut desc);
-        desc.Usage = D3D11_USAGE_STAGING;
-        desc.BindFlags = 0;
-        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
-        desc.MiscFlags = 0;
 
-        let mut staging_opt: Option<ID3D11Texture2D> = None;
-        device
-            .CreateTexture2D(&desc, None, Some(&mut staging_opt))
-            .map_err(|e| {
-                AgyError::new(
-                    "CAPTURE_UNAVAILABLE",
-                    format!("CreateTexture2D staging failed: {e}"),
-                )
-            })?;
-        let staging = staging_opt
-            .ok_or_else(|| AgyError::new("CAPTURE_UNAVAILABLE", "Staging texture was null."))?;
+        let reuse = staging_cache
+            .as_ref()
+            .is_some_and(|(sw, sh, _)| *sw == desc.Width && *sh == desc.Height);
+        if !reuse {
+            let mut staging_desc = desc;
+            staging_desc.Usage = D3D11_USAGE_STAGING;
+            staging_desc.BindFlags = 0;
+            staging_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+            staging_desc.MiscFlags = 0;
 
-        context.CopyResource(&staging, &texture);
+            let mut staging_opt: Option<ID3D11Texture2D> = None;
+            device
+                .CreateTexture2D(&staging_desc, None, Some(&mut staging_opt))
+                .map_err(|e| {
+                    AgyError::new(
+                        "CAPTURE_UNAVAILABLE",
+                        format!("CreateTexture2D staging failed: {e}"),
+                    )
+                })?;
+            let created = staging_opt
+                .ok_or_else(|| AgyError::new("CAPTURE_UNAVAILABLE", "Staging texture was null."))?;
+            *staging_cache = Some((desc.Width, desc.Height, created));
+        }
+        let staging = staging_cache
+            .as_ref()
+            .map(|(_, _, t)| t)
+            .ok_or_else(|| AgyError::new("CAPTURE_UNAVAILABLE", "Staging texture missing."))?;
+
+        context.CopyResource(staging, &texture);
 
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         context
-            .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+            .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
             .map_err(|e| {
                 AgyError::new(
                     "CAPTURE_UNAVAILABLE",
@@ -332,8 +380,308 @@ fn read_wgc_frame(
             })
         })();
 
-        context.Unmap(&staging, 0);
+        context.Unmap(staging, 0);
         copy_res
+    }
+}
+
+fn read_wgc_frame(
+    frame: &Direct3D11CaptureFrame,
+    device: &ID3D11Device,
+    context: &ID3D11DeviceContext,
+) -> AgyResult<RawBitmap> {
+    let mut staging = None;
+    read_wgc_frame_with_staging(frame, device, context, &mut staging)
+}
+
+fn take_latest_wgc_frame(pool: &Direct3D11CaptureFramePool) -> Option<Direct3D11CaptureFrame> {
+    let mut latest: Option<Direct3D11CaptureFrame> = None;
+    while let Ok(frame) = pool.TryGetNextFrame() {
+        if let Some(prev) = latest.replace(frame) {
+            let _ = prev.Close();
+        }
+    }
+    latest
+}
+
+fn wait_for_wgc_frame(
+    pool: &Direct3D11CaptureFramePool,
+    arrived: &Arc<(Mutex<bool>, Condvar)>,
+    device: &ID3D11Device,
+    context: &ID3D11DeviceContext,
+    staging_cache: &mut Option<(u32, u32, ID3D11Texture2D)>,
+    timeout_ms: u32,
+) -> AgyResult<RawBitmap> {
+    let started = Instant::now();
+    let budget = Duration::from_millis(timeout_ms as u64);
+    let mut saw_empty = false;
+    let safety = SafetyController::global();
+
+    loop {
+        safety.check()?;
+        if let Some(frame) = take_latest_wgc_frame(pool) {
+            let read = read_wgc_frame_with_staging(&frame, device, context, staging_cache);
+            let _ = frame.Close();
+            match read {
+                Ok(bmp) => return Ok(bmp),
+                Err(err) if err.code == "CAPTURE_EMPTY" => {
+                    saw_empty = true;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        let elapsed = started.elapsed();
+        if elapsed >= budget {
+            return Err(AgyError::new(
+                if saw_empty {
+                    "CAPTURE_EMPTY"
+                } else {
+                    "CAPTURE_TIMEOUT"
+                },
+                if saw_empty {
+                    "Windows returned only transparent window frames. No point-input token was created."
+                } else {
+                    "No capture frame arrived before timeout. No screen fallback was used."
+                },
+            ));
+        }
+        let wait_for = (budget - elapsed).min(Duration::from_millis(25));
+        let (lock, cv) = &**arrived;
+        if let Ok(mut ready) = lock.lock() {
+            *ready = false;
+            let _ = cv.wait_timeout(ready, wait_for);
+        }
+    }
+}
+
+fn prune_warm_wgc_slots(slots: &mut Vec<WarmWgcSlot>) {
+    let now = Instant::now();
+    slots.retain(|s| {
+        now.duration_since(s.last_used) <= WARM_WGC_IDLE_TTL
+            && is_valid_window(hwnd_from_isize(s.hwnd_raw))
+    });
+}
+
+fn capture_window_with_warm_wgc(
+    guard: &mut Option<SharedD3d11State>,
+    hwnd: HWND,
+    timeout_ms: u32,
+) -> AgyResult<RawBitmap> {
+    let (device, context, win_device) = ensure_shared_d3d11(guard)?;
+    let hwnd_raw = hwnd_to_isize(hwnd);
+
+    // 1. Try existing warm WGC slot (avoids 60-150ms CreateCaptureSession/StartCapture cold start).
+    let warm_hit = if let Some(state) = guard.as_mut() {
+        prune_warm_wgc_slots(&mut state.warm_slots);
+        if let Some(pos) = state.warm_slots.iter().position(|s| s.hwnd_raw == hwnd_raw) {
+            let mut slot = state.warm_slots.swap_remove(pos);
+            let cur_size = slot.item.Size().ok();
+            let valid_size = cur_size.filter(|sz| {
+                sz.Width > 0
+                    && sz.Height > 0
+                    && (sz.Width as i64) * (sz.Height as i64) <= MAX_CAPTURE_PIXELS
+            });
+            let outcome = match valid_size {
+                Some(sz) => {
+                    let resized = sz.Width != slot.size.Width || sz.Height != slot.size.Height;
+                    if !resized {
+                        // Fast warm path for same-size window: take latest frame immediately if queued,
+                        // wait up to 1 VSync (16ms), or reuse `last_bitmap` if DWM surface is unchanged.
+                        let mut frame_opt = take_latest_wgc_frame(&slot.pool);
+                        if frame_opt.is_none() {
+                            let (lock, cv) = &*slot.arrived;
+                            if let Ok(mut ready) = lock.lock() {
+                                *ready = false;
+                                let _ = cv.wait_timeout(ready, Duration::from_millis(16));
+                            }
+                            frame_opt = take_latest_wgc_frame(&slot.pool);
+                        }
+                        if let Some(frame) = frame_opt {
+                            let read = read_wgc_frame_with_staging(
+                                &frame,
+                                &device,
+                                &context,
+                                &mut slot.staging,
+                            );
+                            let _ = frame.Close();
+                            match read {
+                                Ok(bmp) => {
+                                    slot.last_bitmap = bmp.clone();
+                                    Ok(bmp)
+                                }
+                                Err(err) if err.code == "CAPTURE_EMPTY" => {
+                                    SafetyController::global().check().map(|()| slot.last_bitmap.clone())
+                                }
+                                Err(err) => Err(err),
+                            }
+                        } else {
+                            SafetyController::global().check().map(|()| slot.last_bitmap.clone())
+                        }
+                    } else {
+                        let recreated_ok = slot
+                            .pool
+                            .Recreate(
+                                &win_device,
+                                DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                                WGC_FRAME_POOL_BUFFERS,
+                                sz,
+                            )
+                            .is_ok();
+                        if recreated_ok {
+                            slot.size = sz;
+                            slot.staging = None;
+                            wait_for_wgc_frame(
+                                &slot.pool,
+                                &slot.arrived,
+                                &device,
+                                &context,
+                                &mut slot.staging,
+                                timeout_ms.min(600),
+                            )
+                            .inspect(|bmp| {
+                                slot.last_bitmap = bmp.clone();
+                            })
+                        } else {
+                            Err(AgyError::new(
+                                "CAPTURE_UNAVAILABLE",
+                                "Warm WGC pool recreate failed.",
+                            ))
+                        }
+                    }
+                }
+                None => Err(AgyError::new(
+                    "CAPTURE_UNAVAILABLE",
+                    "Warm WGC item size invalid.",
+                )),
+            };
+            match outcome {
+                Ok(bmp) => {
+                    slot.last_used = Instant::now();
+                    state.warm_slots.push(slot);
+                    return Ok(bmp);
+                }
+                Err(err) if err.code == "USER_STOPPED" => return Err(err),
+                Err(_) => {
+                    // Drop dead/stale warm slot and fall through to clean cold session creation.
+                    drop(slot);
+                    Some(())
+                }
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let _ = warm_hit;
+
+    // 2. Cold path: create a 2-buffer free-threaded WGC session, capture first frame, and keep it warm.
+    let item = create_wgc_item_for_window(hwnd)?;
+    let size = item.Size().map_err(|e| {
+        AgyError::new(
+            "CAPTURE_UNAVAILABLE",
+            format!("GraphicsCaptureItem::Size failed: {e}"),
+        )
+    })?;
+    if size.Width <= 0 || size.Height <= 0 {
+        return Err(AgyError::new(
+            "CAPTURE_UNAVAILABLE",
+            "Window capture reported empty dimensions.",
+        ));
+    }
+    if (size.Width as i64) * (size.Height as i64) > MAX_CAPTURE_PIXELS {
+        return Err(AgyError::new(
+            "CAPTURE_TOO_LARGE",
+            "Window exceeds the capture pixel budget.",
+        ));
+    }
+
+    let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
+        &win_device,
+        DirectXPixelFormat::B8G8R8A8UIntNormalized,
+        WGC_FRAME_POOL_BUFFERS,
+        size,
+    )
+    .map_err(|e| {
+        AgyError::new(
+            "CAPTURE_UNAVAILABLE",
+            format!("CreateFreeThreaded frame pool failed: {e}"),
+        )
+    })?;
+
+    let arrived = Arc::new((Mutex::new(false), Condvar::new()));
+    let arrived_clone = Arc::clone(&arrived);
+    let _ = pool.FrameArrived(&TypedEventHandler::<
+        Direct3D11CaptureFramePool,
+        windows_core::IInspectable,
+    >::new(move |_, _| {
+        let (lock, cv) = &*arrived_clone;
+        if let Ok(mut ready) = lock.lock() {
+            *ready = true;
+            cv.notify_all();
+        }
+        Ok(())
+    }));
+
+    let session = pool.CreateCaptureSession(&item).map_err(|e| {
+        let _ = pool.Close();
+        AgyError::new(
+            "CAPTURE_UNAVAILABLE",
+            format!("CreateCaptureSession failed: {e}"),
+        )
+    })?;
+    let _ = session.SetIsCursorCaptureEnabled(false);
+    let _ = session.SetIsBorderRequired(false);
+
+    if let Err(e) = session.StartCapture() {
+        let _ = session.Close();
+        let _ = pool.Close();
+        return Err(AgyError::new(
+            "CAPTURE_UNAVAILABLE",
+            format!("StartCapture failed: {e}"),
+        ));
+    }
+
+    let mut staging = None;
+    let res = wait_for_wgc_frame(&pool, &arrived, &device, &context, &mut staging, timeout_ms);
+    match res {
+        Ok(bmp) => {
+            if let Some(state) = guard.as_mut() {
+                prune_warm_wgc_slots(&mut state.warm_slots);
+                while state.warm_slots.len() >= MAX_WARM_WGC_SLOTS {
+                    if let Some((oldest_idx, _)) = state
+                        .warm_slots
+                        .iter()
+                        .enumerate()
+                        .min_by_key(|(_, s)| s.last_used)
+                    {
+                        let _evicted = state.warm_slots.swap_remove(oldest_idx);
+                    } else {
+                        break;
+                    }
+                }
+                state.warm_slots.push(WarmWgcSlot {
+                    hwnd_raw,
+                    size,
+                    item,
+                    pool,
+                    session,
+                    arrived,
+                    staging,
+                    last_bitmap: bmp.clone(),
+                    last_used: Instant::now(),
+                });
+            } else {
+                let _ = session.Close();
+                let _ = pool.Close();
+            }
+            Ok(bmp)
+        }
+        Err(err) => {
+            let _ = session.Close();
+            let _ = pool.Close();
+            Err(err)
+        }
     }
 }
 
@@ -652,16 +1000,14 @@ pub fn capture_window_wgc_or_printwindow(hwnd: HWND, timeout_ms: u32) -> AgyResu
         return capture_print_window(hwnd);
     }
     let mut guard = d3d11_gate().lock().unwrap_or_else(|e| e.into_inner());
-    let first_try = create_wgc_item_for_window(hwnd)
-        .and_then(|item| capture_with_wgc_item(&mut guard, &item, timeout_ms));
+    let first_try = capture_window_with_warm_wgc(&mut guard, hwnd, timeout_ms);
     match first_try {
         Ok(bmp) => Ok(bmp),
         Err(err) if err.code == "USER_STOPPED" || err.code == "CAPTURE_TOO_LARGE" => Err(err),
         Err(_) => {
-            // Reset shared D3D11 device once and retry WGC, then fall back to PrintWindow.
+            // Reset shared D3D11 device + warm slots once and retry WGC, then fall back to PrintWindow.
             *guard = None;
-            let retry = create_wgc_item_for_window(hwnd)
-                .and_then(|item| capture_with_wgc_item(&mut guard, &item, timeout_ms));
+            let retry = capture_window_with_warm_wgc(&mut guard, hwnd, timeout_ms);
             drop(guard);
             match retry {
                 Ok(bmp) => Ok(bmp),

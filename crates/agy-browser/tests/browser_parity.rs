@@ -2412,6 +2412,12 @@ async fn live_headless_existing_cdp_connection_reuse_claim_tab_handoff_and_profi
         )
         .await;
     assert_eq!(stale_after_resume["error"]["code"], "STALE_BROWSER_REF");
+    assert!(
+        stale_after_resume["error"]["details"]["fresh_snapshot"]["items"]
+            .as_array()
+            .is_some(),
+        "expected inline fresh_snapshot on STALE_BROWSER_REF: {stale_after_resume}"
+    );
 
     let _ = controller
         .request("browser_session", &json!({ "operation": "end" }), None)

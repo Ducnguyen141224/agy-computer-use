@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{broadcast, mpsc, oneshot, Notify};
 use tokio_tungstenite::tungstenite::protocol::{Message, WebSocketConfig};
 use uuid::Uuid;
@@ -759,9 +759,12 @@ pub struct CdpPage {
     pub target_id: String,
     pub main_session_id: String,
     pub emulate_isolated_viewport: bool,
+    headless: bool,
     url: Mutex<String>,
     closed: AtomicBool,
     crashed: AtomicBool,
+    last_paint_ms: AtomicU64,
+    last_dom_ready_ms: AtomicU64,
     frames: Mutex<FrameTable>,
     pub dialog: Mutex<Option<JsDialogInfo>>,
     pub close_notify: Notify,
@@ -769,6 +772,13 @@ pub struct CdpPage {
     pub dialog_notify: Notify,
     drag_intercept_data: Mutex<Option<Value>>,
     drag_notify: Notify,
+}
+
+fn cdp_now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
 }
 
 impl CdpPage {
@@ -807,6 +817,7 @@ impl CdpPage {
             target_id,
             main_session_id,
             emulate_isolated_viewport,
+            headless,
             url: Mutex::new(if initial_url.is_empty() {
                 "about:blank".to_string()
             } else {
@@ -814,6 +825,8 @@ impl CdpPage {
             }),
             closed: AtomicBool::new(false),
             crashed: AtomicBool::new(false),
+            last_paint_ms: AtomicU64::new(0),
+            last_dom_ready_ms: AtomicU64::new(0),
             frames: Mutex::new(FrameTable::default()),
             dialog: Mutex::new(None),
             close_notify: Notify::new(),
@@ -1286,14 +1299,30 @@ impl CdpPage {
                     .get("loaderId")
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                if (name == "DOMContentLoaded" || name == "load") && !lid.is_empty() {
-                    if let Ok(mut ft) = self.frames.lock() {
-                        ft.dom_content_loaded_loaders.insert(lid.to_string());
+                match name {
+                    "firstContentfulPaint"
+                    | "firstMeaningfulPaint"
+                    | "firstPaint"
+                    | "networkAlmostIdle" => {
+                        self.last_paint_ms
+                            .store(cdp_now_epoch_ms(), Ordering::Relaxed);
                     }
-                    self.nav_notify.notify_waiters();
+                    "DOMContentLoaded" | "load" => {
+                        self.last_dom_ready_ms
+                            .store(cdp_now_epoch_ms(), Ordering::Relaxed);
+                        if !lid.is_empty() {
+                            if let Ok(mut ft) = self.frames.lock() {
+                                ft.dom_content_loaded_loaders.insert(lid.to_string());
+                            }
+                        }
+                        self.nav_notify.notify_waiters();
+                    }
+                    _ => {}
                 }
             }
             "Page.domContentEventFired" | "Page.loadEventFired" => {
+                self.last_dom_ready_ms
+                    .store(cdp_now_epoch_ms(), Ordering::Relaxed);
                 if let Ok(mut ft) = self.frames.lock() {
                     if !ft.main_loader_id.is_empty() {
                         let lid = ft.main_loader_id.clone();
@@ -2296,6 +2325,31 @@ impl CdpPage {
             width: 0.0,
             height: 0.0,
         });
+        // Short layout-stability check (0.5px tolerance, 180ms cap) prevents misclicks during smooth scroll.
+        let settle_deadline = Instant::now() + Duration::from_millis(180);
+        while Instant::now() < settle_deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let Ok(v2) = self
+                .call_on_handle_json(
+                    handle,
+                    "function() { const r = this.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }",
+                    None,
+                    false,
+                    600,
+                )
+                .await
+            else {
+                break;
+            };
+            let Ok(next_rect) = serde_json::from_value::<RectBox>(v2) else {
+                break;
+            };
+            let moved = (next_rect.x - rect.x).abs() > 0.5 || (next_rect.y - rect.y).abs() > 0.5;
+            rect = next_rect;
+            if !moved {
+                break;
+            }
+        }
         if handle.cdp_frame_id != self.main_cdp_frame_id() {
             if let Some(fbox) = self.frame_viewport_box(&handle.cdp_frame_id).await {
                 rect.x += fbox.x;
@@ -2303,6 +2357,16 @@ impl CdpPage {
             }
         }
         Ok(Some(rect))
+    }
+
+    /// Epoch timestamp (ms) of the latest CDP paint / networkAlmostIdle lifecycle event.
+    pub fn last_paint_ms(&self) -> u64 {
+        self.last_paint_ms.load(Ordering::Relaxed)
+    }
+
+    /// Epoch timestamp (ms) of the latest CDP DOMContentLoaded / load event.
+    pub fn last_dom_ready_ms(&self) -> u64 {
+        self.last_dom_ready_ms.load(Ordering::Relaxed)
     }
 
     /// Captures a PNG screenshot of the tab viewport at `scale: "css"`, matching Playwright `page.screenshot({ scale: 'css' })`.
@@ -2391,11 +2455,86 @@ impl CdpPage {
 
         let clip_scale = vv_scale / dsf;
 
+        let clip_w = (vp_w / vv_scale).ceil().max(1.0);
+        let clip_h = (vp_h / vv_scale).ceil().max(1.0);
+
+        // Fast screencast-first PNG path for visible, non-isolated Chrome tabs (avoids compositor stalls).
+        if !self.emulate_isolated_viewport && !self.headless && !self.has_dialog() {
+            let max_w = (clip_w as u32).clamp(1, 3840);
+            let max_h = (clip_h as u32).clamp(1, 2160);
+            let mut sc_rx = self.conn.subscribe();
+            let started = self
+                .conn
+                .send(
+                    Some(&self.main_session_id),
+                    "Page.startScreencast",
+                    json!({
+                        "format": "png",
+                        "maxWidth": max_w,
+                        "maxHeight": max_h,
+                        "everyNthFrame": 1
+                    }),
+                    400,
+                )
+                .await;
+            if started.is_ok() {
+                let sc_deadline = Instant::now() + Duration::from_millis(320);
+                let mut sc_bytes: Option<Vec<u8>> = None;
+                let mut ack_sid: Option<Value> = None;
+                while Instant::now() < sc_deadline {
+                    let rem = sc_deadline.saturating_duration_since(Instant::now());
+                    match tokio::time::timeout(rem, sc_rx.recv()).await {
+                        Ok(Ok(ev))
+                            if ev.method == "Page.screencastFrame"
+                                && ev.session_id.as_deref()
+                                    == Some(self.main_session_id.as_str()) =>
+                        {
+                            ack_sid = ev.params.get("sessionId").cloned();
+                            if let Some(b64) = ev.params.get("data").and_then(Value::as_str) {
+                                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64)
+                                {
+                                    if !bytes.is_empty() {
+                                        sc_bytes = Some(bytes);
+                                    }
+                                }
+                            }
+                            break;
+                        }
+                        Ok(Ok(_)) | Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+                        _ => break,
+                    }
+                }
+                if let Some(sid_val) = ack_sid {
+                    let _ = self
+                        .conn
+                        .send(
+                            Some(&self.main_session_id),
+                            "Page.screencastFrameAck",
+                            json!({ "sessionId": sid_val }),
+                            400,
+                        )
+                        .await;
+                }
+                let _ = self
+                    .conn
+                    .send(
+                        Some(&self.main_session_id),
+                        "Page.stopScreencast",
+                        json!({}),
+                        400,
+                    )
+                    .await;
+                if let Some(bytes) = sc_bytes {
+                    return Ok(bytes);
+                }
+            }
+        }
+
         let clip = json!({
             "x": page_x,
             "y": page_y,
-            "width": (vp_w / vv_scale).ceil().max(1.0),
-            "height": (vp_h / vv_scale).ceil().max(1.0),
+            "width": clip_w,
+            "height": clip_h,
             "scale": clip_scale
         });
 

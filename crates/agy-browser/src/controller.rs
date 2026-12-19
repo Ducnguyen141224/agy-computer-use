@@ -4,11 +4,11 @@ use crate::cdp::{
 };
 use crate::extension_hub::{ExtensionHubClient, HubInfo};
 use crate::js_snippets::{
-    CAPTURE_MARKS_FN, CHECK_ACTIONABLE_FN, ELEMENT_CUE_METRICS_FN, IFRAME_SNAPSHOT_FN,
-    INTERACTIVE_SELECTOR, LOCATOR_QUERY_FN, NOT_FOUND_CANDIDATES_FN, OBSERVE_SETTLE_FN,
-    PAGE_CUE_METRICS_FN, PASTE_VIRTUAL_FN, READ_TEXT_AND_SCROLL_FN, RESOLVE_EDITABLE_FN,
-    SELECT_OPTION_FN, SELECT_TEXT_FN, SET_INPUT_VALUE_FN, SNAPSHOT_WALK_FN, STAMP_DISCONNECT_FN,
-    STAMP_INIT_FN, STAMP_READ_FN,
+    CAPTURE_MARKS_FN, CHECK_ACTIONABLE_FN, CLICK_HITTABILITY_OR_FALLBACK_FN, ELEMENT_CUE_METRICS_FN,
+    IFRAME_SNAPSHOT_FN, INTERACTIVE_SELECTOR, LOCATOR_QUERY_FN, NOT_FOUND_CANDIDATES_FN,
+    OBSERVE_SETTLE_FN, PAGE_CUE_METRICS_FN, PASTE_VIRTUAL_FN, PROGRAMMATIC_CLICK_FN,
+    READ_TEXT_AND_SCROLL_FN, RESOLVE_EDITABLE_FN, SELECT_OPTION_FN, SELECT_TEXT_FN,
+    SET_INPUT_VALUE_FN, SNAPSHOT_WALK_FN, STAMP_DISCONNECT_FN, STAMP_INIT_FN, STAMP_READ_FN,
 };
 use crate::util::{
     agy_app_data_dir, agy_extension_dir, bounded, build_diacritic_regex_pattern,
@@ -1149,7 +1149,40 @@ impl BrowserController {
                             json!({ "delivery": "not_sent" }),
                         ));
                     }
-                    self.handle_act(tab, args, timeout_ms, &dispatched_fn).await
+                    match self.handle_act(tab, args, timeout_ms, &dispatched_fn).await {
+                        Ok(val) => Ok(val),
+                        Err(mut err)
+                            if err.code == "STALE_BROWSER_REF"
+                                && !tab.page.is_closed()
+                                && !tab.page.has_dialog() =>
+                        {
+                            if let Ok(snap) = self
+                                .handle_read(
+                                    tab,
+                                    &json!({
+                                        "operation": "snapshot",
+                                        "limit": 25,
+                                        "include_text": false
+                                    }),
+                                    1000,
+                                )
+                                .await
+                            {
+                                let fresh = json!({
+                                    "url": snap.get("url").cloned().unwrap_or(Value::Null),
+                                    "title": snap.get("title").cloned().unwrap_or(Value::Null),
+                                    "items": snap.get("items").cloned().unwrap_or_else(|| json!([])),
+                                });
+                                let mut details = err.details.unwrap_or_else(|| json!({}));
+                                if let Some(obj) = details.as_object_mut() {
+                                    obj.insert("fresh_snapshot".to_string(), fresh);
+                                }
+                                err.details = Some(details);
+                            }
+                            Err(err)
+                        }
+                        Err(err) => Err(err),
+                    }
                 }
                 _ => Err(AgyError::new("UNKNOWN_TOOL", "Unknown browser tool.")),
             }
@@ -3952,7 +3985,7 @@ impl BrowserController {
             }
 
             if op == "snapshot" {
-                let batch_remote = entry
+                let mut batch_remote = entry
                     .page
                     .call_on_object_raw(
                         &root_handle.cdp_session_id,
@@ -3969,13 +4002,13 @@ impl BrowserController {
                     )
                     .await?;
 
-                let batch_oid = batch_remote
+                let mut batch_oid = batch_remote
                     .get("objectId")
                     .and_then(Value::as_str)
                     .ok_or_else(|| AgyError::new("BROWSER_ERROR", "Missing snapshot batch objectId"))?
                     .to_string();
 
-                let meta_remote = entry
+                let mut meta_remote = entry
                     .page
                     .call_on_object_raw(
                         &root_handle.cdp_session_id,
@@ -3988,16 +4021,90 @@ impl BrowserController {
                         3500,
                     )
                     .await?;
-                let meta_val = meta_remote.get("value").cloned().unwrap_or_default();
-                let complete = meta_val
+                let mut meta_val = meta_remote.get("value").cloned().unwrap_or_default();
+                let mut complete = meta_val
                     .get("complete")
                     .and_then(Value::as_bool)
                     .unwrap_or(true);
-                let infos_arr = meta_val
+                let mut infos_arr = meta_val
                     .get("infos")
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
+
+                // Sparse-DOM hydration probe: if a SPA page has substantial text or is still loading
+                // yet yielded < 5 interactive controls, pause 90ms and re-snapshot once.
+                if infos_arr.len() < 5
+                    && args.get("ref").is_none()
+                    && args.get("locator").is_none()
+                    && !entry.page.has_dialog()
+                {
+                    let probe = entry
+                        .page
+                        .eval_main_json(
+                            "({ rs: document.readyState, len: (document.body?.innerText || '').length })",
+                            400,
+                        )
+                        .await
+                        .ok();
+                    let sparse_spa = probe.as_ref().is_some_and(|p| {
+                        p.get("rs").and_then(Value::as_str) != Some("complete")
+                            || p.get("len").and_then(Value::as_u64).unwrap_or(0) >= 2000
+                    });
+                    if sparse_spa {
+                        entry
+                            .page
+                            .release_object(&root_handle.cdp_session_id, &batch_oid)
+                            .await;
+                        tokio::time::sleep(Duration::from_millis(90)).await;
+                        batch_remote = entry
+                            .page
+                            .call_on_object_raw(
+                                &root_handle.cdp_session_id,
+                                &root_handle.object_id,
+                                SNAPSHOT_WALK_FN,
+                                Some(&json!({
+                                    "selector": INTERACTIVE_SELECTOR,
+                                    "limit": limit
+                                })),
+                                false,
+                                false,
+                                Some("agy-tmp"),
+                                timeout_ms,
+                            )
+                            .await?;
+                        batch_oid = batch_remote
+                            .get("objectId")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| {
+                                AgyError::new("BROWSER_ERROR", "Missing snapshot batch objectId")
+                            })?
+                            .to_string();
+                        meta_remote = entry
+                            .page
+                            .call_on_object_raw(
+                                &root_handle.cdp_session_id,
+                                &batch_oid,
+                                "function() { return this.meta; }",
+                                None,
+                                true,
+                                false,
+                                None,
+                                3500,
+                            )
+                            .await?;
+                        meta_val = meta_remote.get("value").cloned().unwrap_or_default();
+                        complete = meta_val
+                            .get("complete")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(true);
+                        infos_arr = meta_val
+                            .get("infos")
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .unwrap_or_default();
+                    }
+                }
 
                 let els_remote = entry
                     .page
@@ -4282,7 +4389,15 @@ impl BrowserController {
         let settle_ms_opt = args.get("settle_ms").and_then(Value::as_u64);
         if settle_ms_opt != Some(0) && !entry.page.is_closed() && !entry.page.has_dialog() {
             let max_ms = settle_ms_opt.unwrap_or(110);
-            let quiet_ms = 24.min(max_ms);
+            let recent_paint = {
+                let lp = entry.page.last_paint_ms();
+                lp > 0 && now_epoch_ms().saturating_sub(lp) <= 40
+            };
+            let quiet_ms = if recent_paint {
+                20.min(max_ms)
+            } else {
+                24.min(max_ms)
+            };
             let initial_wait_ms = max_ms.min(settle_ms_opt.unwrap_or(52));
             let mut already_changed = false;
             if let Some(before) = before_stamp {
@@ -5660,11 +5775,9 @@ impl BrowserController {
                         let (ref th, _, _) = target_opt
                             .as_ref()
                             .ok_or_else(|| AgyError::invalid_argument("Target required"))?;
-                        let rect = self
+                        let mut rect = self
                             .wait_for_actionable(entry, th, true, false, force, timeout_ms)
                             .await?;
-                        let cx = rect.x + rect.width / 2.0;
-                        let cy = rect.y + rect.height / 2.0;
                         let btn = if action_name == "right_click" {
                             "right".to_string()
                         } else {
@@ -5680,8 +5793,75 @@ impl BrowserController {
                         };
                         let mods = Self::extract_modifiers(args);
 
+                        let mut use_programmatic_fallback = false;
+                        if action_name == "click"
+                            && btn == "left"
+                            && count == 1
+                            && mods.is_empty()
+                            && !force
+                        {
+                            if let Ok(hit_res) = entry
+                                .page
+                                .call_on_handle_json(
+                                    th,
+                                    CLICK_HITTABILITY_OR_FALLBACK_FN,
+                                    Some(&json!({ "centerScroll": true })),
+                                    false,
+                                    500,
+                                )
+                                .await
+                            {
+                                let hit = hit_res.get("hit").and_then(Value::as_bool).unwrap_or(true);
+                                let modal_blocked = hit_res
+                                    .get("modalBlocked")
+                                    .and_then(Value::as_bool)
+                                    .unwrap_or(false);
+                                if let Some(b_val) = hit_res.get("box") {
+                                    if !b_val.is_null() {
+                                        if let Ok(mut updated) =
+                                            serde_json::from_value::<RectBox>(b_val.clone())
+                                        {
+                                            if th.cdp_frame_id != entry.page.main_cdp_frame_id() {
+                                                if let Some(fbox) = entry
+                                                    .page
+                                                    .frame_viewport_box(&th.cdp_frame_id)
+                                                    .await
+                                                {
+                                                    updated.x += fbox.x;
+                                                    updated.y += fbox.y;
+                                                }
+                                            }
+                                            if updated.width > 0.0 && updated.height > 0.0 {
+                                                rect = updated;
+                                            }
+                                        }
+                                    }
+                                }
+                                if !hit && !modal_blocked {
+                                    use_programmatic_fallback = true;
+                                }
+                            }
+                        }
+
+                        let cx = rect.x + rect.width / 2.0;
+                        let cy = rect.y + rect.height / 2.0;
                         let page_clone = Arc::clone(&entry.page);
+                        let th_clone = th.clone();
                         let mut handle_task = tokio::spawn(async move {
+                            if use_programmatic_fallback {
+                                let res = page_clone
+                                    .call_on_handle_json(
+                                        &th_clone,
+                                        PROGRAMMATIC_CLICK_FN,
+                                        None,
+                                        false,
+                                        800,
+                                    )
+                                    .await?;
+                                if res.get("ok").and_then(Value::as_bool) == Some(true) {
+                                    return Ok(());
+                                }
+                            }
                             page_clone.mouse_click(cx, cy, &btn, count, &mods).await
                         });
 

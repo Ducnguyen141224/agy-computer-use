@@ -27,9 +27,9 @@ pub fn compute_glide_duration_ms(
     let d_eff = distance_px / scale;
     let w_eff = ((target_size_px as f64) / scale).clamp(16.0, 140.0);
     if virtual_only {
-        (38.0 + 18.0 * (1.0 + d_eff / w_eff).log2()).clamp(42.0, 135.0)
+        (26.0 + 13.0 * (1.0 + d_eff / w_eff).log2()).clamp(28.0, 95.0)
     } else {
-        (48.0 + 22.0 * (1.0 + d_eff / w_eff).log2()).clamp(52.0, 165.0)
+        (34.0 + 16.0 * (1.0 + d_eff / w_eff).log2()).clamp(38.0, 120.0)
     }
 }
 
@@ -76,6 +76,17 @@ impl MinimumJerkTrajectory {
     #[inline]
     pub fn is_in_flight(&self, now_ms: f64) -> bool {
         self.duration_ms > 0.0 && (now_ms - self.moved_at_ms) < self.duration_ms
+    }
+
+    /// Wait duration until the pointer reaches ~94.2% of the minimum-jerk path (`t = 0.80`),
+    /// allowing input dispatch while the smooth deceleration tail finishes concurrently.
+    #[inline]
+    pub fn close_enough_wait_ms(&self) -> u32 {
+        if self.duration_ms <= 0.0 {
+            0
+        } else {
+            (self.duration_ms * 0.80).ceil() as u32
+        }
     }
 
     /// Retargets smoothly from current state at `now_ms`, preserving clamped C2 velocity/acceleration

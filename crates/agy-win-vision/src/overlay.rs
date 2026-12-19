@@ -1115,13 +1115,14 @@ impl GuiThreadState {
             return 0;
         }
 
+        let action_wait_ms = self.pointer.trajectory.close_enough_wait_ms();
         if resolved_cue != PointerCue::None {
             self.pointer.active_cue = resolved_cue;
-            self.pointer.cue_at_ms = now + self.pointer.trajectory.duration_ms;
+            self.pointer.cue_at_ms = now + (action_wait_ms as f64);
         }
         show_topmost_noactivate(self.pointer.hwnd, &mut self.pointer.visible);
         self.frame_clock.wake();
-        glide_ms
+        action_wait_ms
     }
 
     fn sync_os_cursor(&mut self, x: i32, y: i32, force: bool) {
@@ -1931,7 +1932,7 @@ impl GuiThreadState {
                                 }
                             }
                             let wait_ms = if marker.profile.pause_ms > 0 {
-                                (marker.motion.duration_ms.ceil() as u32)
+                                ((marker.motion.duration_ms * 0.80).ceil() as u32)
                                     .saturating_add(marker.profile.pause_ms as u32)
                             } else {
                                 0

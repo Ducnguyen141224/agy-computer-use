@@ -12,8 +12,9 @@ use windows::Win32::System::Variant::{VT_BOOL, VT_BSTR, VT_I4, VT_UI4};
 use windows::Win32::UI::Accessibility::{
     AccessibleObjectFromPoint, AutomationElementMode_Full, CUIAutomation8, ExpandCollapseState,
     ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded, ExpandCollapseState_LeafNode,
-    ExpandCollapseState_PartiallyExpanded, IAccessible, IUIAutomation, IUIAutomationCacheRequest,
-    IUIAutomationCondition, IUIAutomationElement, IUIAutomationElementArray,
+    ExpandCollapseState_PartiallyExpanded, IAccessible, IUIAutomation, IUIAutomation2,
+    IUIAutomationCacheRequest, IUIAutomationCondition, IUIAutomationElement,
+    IUIAutomationElementArray,
     IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationRangeValuePattern,
     IUIAutomationScrollItemPattern, IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern,
     IUIAutomationSelectionPattern, IUIAutomationTextPattern, IUIAutomationTextRange,
@@ -229,13 +230,15 @@ pub struct CachedSnapshot {
 pub struct UiaContext {
     pub client: IUIAutomation,
     pub cache_request: IUIAutomationCacheRequest,
+    pub children_cache_request: IUIAutomationCacheRequest,
     pub walker: IUIAutomationTreeWalker,
 }
 
 static UIA_INIT_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl UiaContext {
-    /// Instantiates `CUIAutomation8` (`IUIAutomation`) on the current STA COM thread.
+    /// Instantiates `CUIAutomation8` (`IUIAutomation` / `IUIAutomation2`) on the current STA COM thread
+    /// with non-focus-stealing and bounded timeout tuning plus batched subtree `CacheRequest`.
     pub fn new_on_sta() -> AgyResult<Self> {
         let _init_guard = UIA_INIT_GATE
             .lock()
@@ -250,6 +253,15 @@ impl UiaContext {
                     )
                 },
             )?;
+        // SAFETY: Best-effort `IUIAutomation2` tuning avoids stealing focus from background windows
+        // and prevents COM calls against hung target apps from stalling indefinitely.
+        if let Ok(uia2) = client.cast::<IUIAutomation2>() {
+            unsafe {
+                let _ = uia2.SetAutoSetFocus(false);
+                let _ = uia2.SetConnectionTimeout(4000);
+                let _ = uia2.SetTransactionTimeout(4000);
+            }
+        }
         // SAFETY: Valid `IUIAutomation` instance on STA thread.
         let cache_request = unsafe { client.CreateCacheRequest() }.map_err(|e| {
             AgyError::new(
@@ -257,23 +269,40 @@ impl UiaContext {
                 format!("Failed to create UIA cache request: {e}"),
             )
         })?;
-        // SAFETY: Configures standard element cache properties on `cache_request`.
+        let children_cache_request = unsafe { client.CreateCacheRequest() }.map_err(|e| {
+            AgyError::new(
+                "UI_THREAD_ERROR",
+                format!("Failed to create UIA children cache request: {e}"),
+            )
+        })?;
+        let cached_props = [
+            UIA_RuntimeIdPropertyId,
+            UIA_NamePropertyId,
+            UIA_ControlTypePropertyId,
+            UIA_AutomationIdPropertyId,
+            UIA_ProcessIdPropertyId,
+            UIA_IsEnabledPropertyId,
+            UIA_IsOffscreenPropertyId,
+            UIA_IsPasswordPropertyId,
+            UIA_NativeWindowHandlePropertyId,
+            UIA_BoundingRectanglePropertyId,
+        ];
+        // SAFETY: Configures standard element & batched element+children cache properties.
         unsafe {
             let _ = cache_request.SetTreeScope(TreeScope_Element);
             let _ = cache_request.SetAutomationElementMode(AutomationElementMode_Full);
-            for prop in [
-                UIA_RuntimeIdPropertyId,
-                UIA_NamePropertyId,
-                UIA_ControlTypePropertyId,
-                UIA_AutomationIdPropertyId,
-                UIA_ProcessIdPropertyId,
-                UIA_IsEnabledPropertyId,
-                UIA_IsOffscreenPropertyId,
-                UIA_IsPasswordPropertyId,
-                UIA_NativeWindowHandlePropertyId,
-                UIA_BoundingRectanglePropertyId,
-            ] {
+            for prop in cached_props {
                 let _ = cache_request.AddProperty(prop);
+            }
+
+            let _ = children_cache_request
+                .SetTreeScope(TreeScope(TreeScope_Element.0 | TreeScope_Children.0));
+            let _ = children_cache_request.SetAutomationElementMode(AutomationElementMode_Full);
+            if let Ok(cv_cond) = client.ControlViewCondition() {
+                let _ = children_cache_request.SetTreeFilter(&cv_cond);
+            }
+            for prop in cached_props {
+                let _ = children_cache_request.AddProperty(prop);
             }
         }
         // SAFETY: Retrieves `ControlViewWalker` from `IUIAutomation`.
@@ -286,6 +315,7 @@ impl UiaContext {
         Ok(Self {
             client,
             cache_request,
+            children_cache_request,
             walker,
         })
     }
@@ -312,6 +342,14 @@ impl UiaContext {
         Ok(UiaElem(unsafe {
             self.client
                 .ElementFromHandleBuildCache(hwnd_from_isize(hwnd), &self.cache_request)?
+        }))
+    }
+
+    pub fn from_handle_children_cached(&self, hwnd: isize) -> UiaResult<UiaElem> {
+        // SAFETY: Valid HWND and `children_cache_request` fetch root + direct children in one RPC.
+        Ok(UiaElem(unsafe {
+            self.client
+                .ElementFromHandleBuildCache(hwnd_from_isize(hwnd), &self.children_cache_request)?
         }))
     }
 
@@ -481,6 +519,25 @@ impl UiaElem {
         Ok(Self(unsafe {
             self.0.BuildUpdatedCache(&ctx.cache_request)?
         }))
+    }
+
+    pub fn build_children_cache(&self, ctx: &UiaContext) -> UiaResult<Self> {
+        // SAFETY: Fetches element and all direct ControlView children with cached properties in one COM RPC.
+        Ok(Self(unsafe {
+            self.0.BuildUpdatedCache(&ctx.children_cache_request)?
+        }))
+    }
+
+    pub fn cached_children(&self) -> UiaResult<Vec<Self>> {
+        // SAFETY: Valid element previously fetched with `children_cache_request`.
+        match unsafe { self.0.GetCachedChildren() } {
+            Ok(arr) => Ok(elem_array_to_vec(arr)),
+            Err(e) if e.code().0 == 0 => Ok(Vec::new()),
+            Err(e) if e.code().0 == UIA_E_ELEMENTNOTAVAILABLE_HR => {
+                Err(UiaError::ElementNotAvailable)
+            }
+            Err(e) => Err(e.into()),
+        }
     }
 
     pub fn runtime_id(&self) -> UiaResult<String> {

@@ -37,9 +37,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "agy-install-files"
+version = "1.6.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "agy-installer"
 version = "1.6.0"
 dependencies = [
+ "agy-install-files",
  "flate2",
  "serde_json",
  "sha2",
@@ -76,6 +84,7 @@ version = "1.6.0"
 dependencies = [
  "agy-browser",
  "agy-ffi",
+ "agy-install-files",
  "agy-protocol",
  "agy-quickjs",
  "agy-win-core",

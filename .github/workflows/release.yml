@@ -57,7 +57,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cargo test --target x86_64-pc-windows-gnullvm -p agy-protocol -p agy-quickjs --lib
+          cargo test --target x86_64-pc-windows-gnullvm -p agy-protocol -p agy-quickjs -p agy-install-files --lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --target x86_64-pc-windows-gnullvm -p agy-server -p agy-installer --lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

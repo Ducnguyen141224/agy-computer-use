@@ -59,23 +59,15 @@ try {
                 exit $LASTEXITCODE
             }
         } else {
-            Get-ChildItem (Split-Path -Parent $exePath) -Filter 'agy-computer-use.exe.old*' -ErrorAction SilentlyContinue |
-                Remove-Item -Force -ErrorAction SilentlyContinue
             Get-Process agy-computer-use -ErrorAction SilentlyContinue |
                 Where-Object { $_.Path -and $_.Path.StartsWith($projectRoot, [StringComparison]::OrdinalIgnoreCase) } |
                 Stop-Process -Force -ErrorAction SilentlyContinue
-            if (Test-Path -LiteralPath $exePath) {
-                try {
-                    Move-Item -Force -LiteralPath $exePath -Destination "$exePath.old.$PID" -ErrorAction Stop
-                } catch {}
-            }
+            # Leave the previous binary in place if compilation fails.
             & $cargoCmd.Source build --release --workspace
             if ($LASTEXITCODE -ne 0) { throw 'Pure-Rust workspace build failed.' }
             Get-Process agy-computer-use -ErrorAction SilentlyContinue |
                 Where-Object { $_.Path -and $_.Path.StartsWith($projectRoot, [StringComparison]::OrdinalIgnoreCase) } |
                 Stop-Process -Force -ErrorAction SilentlyContinue
-            Get-ChildItem (Split-Path -Parent $exePath) -Filter 'agy-computer-use.exe.old*' -ErrorAction SilentlyContinue |
-                Remove-Item -Force -ErrorAction SilentlyContinue
         }
     }
 
@@ -100,10 +92,14 @@ try {
     [IO.File]::WriteAllText((Join-Path $projectRoot 'antigravity.mcp.json'), ($example | ConvertTo-Json -Depth 20), $utf8)
 
     if ($Register) {
+        $existingText = $null
         $config = [ordered]@{}
         if (Test-Path -LiteralPath $ConfigPath) {
             $existingText = [IO.File]::ReadAllText($ConfigPath)
-            if (-not [string]::IsNullOrWhiteSpace($existingText)) {
+            if ([string]::IsNullOrWhiteSpace($existingText)) {
+                throw 'Existing MCP configuration is empty; no changes were made.'
+            } else {
+                if (-not $existingText.TrimStart().StartsWith('{')) { throw 'MCP configuration must be a JSON object; no changes were made.' }
                 $existingObject = $existingText | ConvertFrom-Json
                 if ($existingObject -isnot [PSCustomObject]) { throw 'MCP configuration must be a JSON object; no changes were made.' }
                 foreach ($property in $existingObject.PSObject.Properties) { $config[$property.Name] = $property.Value }
@@ -118,7 +114,20 @@ try {
         $config['mcpServers'] = $servers
         $resolvedConfig = [IO.Path]::GetFullPath($ConfigPath)
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($resolvedConfig)) | Out-Null
-        [IO.File]::WriteAllText($resolvedConfig, ($config | ConvertTo-Json -Depth 100), $utf8)
+        $stagedConfig = "$resolvedConfig.stage.$([Guid]::NewGuid().ToString('N'))"
+        try {
+            [IO.File]::WriteAllText($stagedConfig, ($config | ConvertTo-Json -Depth 100), $utf8)
+            if ([IO.File]::Exists($resolvedConfig)) {
+                if (($null -eq $existingText) -or ([IO.File]::ReadAllText($resolvedConfig) -cne $existingText)) {
+                    throw 'MCP configuration changed during registration; retry.'
+                }
+                [IO.File]::Replace($stagedConfig, $resolvedConfig, "$resolvedConfig.bak")
+            } else {
+                [IO.File]::Move($stagedConfig, $resolvedConfig)
+            }
+        } finally {
+            Remove-Item -LiteralPath $stagedConfig -Force -ErrorAction SilentlyContinue
+        }
         Write-Host "Registered agy-computer-use in $resolvedConfig."
     } else {
         Write-Host 'Ready. Run caidatnhanh.bat or .\setup.ps1 -Register -InstallPlugin to install automatically.'

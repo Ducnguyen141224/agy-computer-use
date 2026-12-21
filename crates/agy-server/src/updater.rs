@@ -4,7 +4,7 @@
 use agy_protocol::GUIDES;
 use flate2::read::DeflateDecoder;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 use std::env;
@@ -978,51 +978,7 @@ pub fn cleanup_stale_old_binaries(dir: &Path) {
     }
 }
 
-/// Atomically replaces a Windows `.exe` or `.dll` even while it is currently executing/locked
-/// by renaming the live file to `<name>.old.<pid>` in the same directory before writing the new binary.
-pub fn atomic_replace_binary(src: &Path, dst: &Path) -> Result<(), String> {
-    if let Some(parent) = dst.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed creating '{}': {e}", parent.display()))?;
-        cleanup_stale_old_binaries(parent);
-    }
-
-    let pid = std::process::id();
-    let ts = now_epoch_ms();
-    let backup = PathBuf::from(format!("{}.old.{pid}.{ts}", dst.display()));
-    let mut moved_existing = false;
-
-    if dst.exists() {
-        // First attempt direct overwrite if unlocked; if locked (`ERROR_SHARING_VIOLATION` / `ACCESS_DENIED`),
-        // rename the running executable out of the way!
-        if fs::remove_file(dst).is_err() {
-            fs::rename(dst, &backup).map_err(|e| {
-                format!(
-                    "Failed renaming running binary '{}' -> '{}': {e}",
-                    dst.display(),
-                    backup.display()
-                )
-            })?;
-            moved_existing = true;
-        }
-    }
-
-    if let Err(e) = fs::copy(src, dst) {
-        if moved_existing {
-            let _ = fs::rename(&backup, dst);
-        }
-        return Err(format!(
-            "Failed installing new binary '{}': {e}",
-            dst.display()
-        ));
-    }
-
-    if moved_existing {
-        // Best-effort delete if no process handle holds it; otherwise cleaned up on next startup/update.
-        let _ = fs::remove_file(&backup);
-    }
-    Ok(())
-}
+pub use agy_install_files::replace_binary as atomic_replace_binary;
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     if !src.is_dir() {
@@ -1170,32 +1126,7 @@ pub fn sync_antigravity_plugin_and_mcp(
         Some(p) => p.to_path_buf(),
         None => global_mcp_config_path(),
     };
-    let mut root_obj = if global_mcp_path.is_file() {
-        fs::read_to_string(&global_mcp_path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default()
-    } else {
-        Map::new()
-    };
-    let mut servers = root_obj
-        .get("mcpServers")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    servers.insert("agy-computer-use".to_string(), server_entry);
-    root_obj.insert("mcpServers".to_string(), Value::Object(servers));
-    if let Some(parent) = global_mcp_path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let _ = fs::write(
-        &global_mcp_path,
-        format!(
-            "{}\n",
-            serde_json::to_string_pretty(&Value::Object(root_obj)).unwrap_or_default()
-        ),
-    );
+    agy_install_files::register_mcp_server(&global_mcp_path, server_entry)?;
 
     Ok(plugin_dst)
 }
@@ -1302,10 +1233,10 @@ pub fn execute_update(opts: &UpdateOptions) -> Result<Value, String> {
 
         if let Some(ref dll_src) = staged_dll {
             let dest_dll = layout.bin_dir.join("agy_desktop.dll");
-            let _ = atomic_replace_binary(dll_src, &dest_dll);
+            atomic_replace_binary(dll_src, &dest_dll)?;
             if layout.is_cargo_repo {
                 let ffi_dll = layout.root_dir.join("ffi").join("bin").join("agy_desktop.dll");
-                let _ = atomic_replace_binary(dll_src, &ffi_dll);
+                atomic_replace_binary(dll_src, &ffi_dll)?;
             }
         }
 

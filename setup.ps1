@@ -27,6 +27,8 @@ $targetExe = Join-Path $projectRoot 'target\release\agy-computer-use.exe'
 $targetDll = Join-Path $projectRoot 'target\release\agy_desktop.dll'
 $hasCargoWorkspace = Test-Path -LiteralPath (Join-Path $projectRoot 'Cargo.toml')
 
+$resolvedConfig = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ConfigPath)
+
 Push-Location -LiteralPath $projectRoot
 try {
     $exePath = $targetExe
@@ -94,8 +96,8 @@ try {
     if ($Register) {
         $existingText = $null
         $config = [ordered]@{}
-        if (Test-Path -LiteralPath $ConfigPath) {
-            $existingText = [IO.File]::ReadAllText($ConfigPath)
+        if ([IO.File]::Exists($resolvedConfig)) {
+            $existingText = [IO.File]::ReadAllText($resolvedConfig)
             if ([string]::IsNullOrWhiteSpace($existingText)) {
                 throw 'Existing MCP configuration is empty; no changes were made.'
             } else {
@@ -112,7 +114,6 @@ try {
         }
         $servers['agy-computer-use'] = $server
         $config['mcpServers'] = $servers
-        $resolvedConfig = [IO.Path]::GetFullPath($ConfigPath)
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($resolvedConfig)) | Out-Null
         $stagedConfig = "$resolvedConfig.stage.$([Guid]::NewGuid().ToString('N'))"
         try {

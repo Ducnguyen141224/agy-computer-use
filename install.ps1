@@ -18,7 +18,11 @@ $ErrorActionPreference = 'Stop'
 
 function Copy-SafeBinary([string]$Source, [string]$Destination) {
     $parent = [IO.Path]::GetDirectoryName($Destination)
-    if ($parent) { [IO.Directory]::CreateDirectory($parent) | Out-Null }
+    if ($parent) {
+        [IO.Directory]::CreateDirectory($parent) | Out-Null
+        Get-ChildItem -LiteralPath $parent -Filter '*.old.*' -ErrorAction SilentlyContinue |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+    }
     $nonce = [Guid]::NewGuid().ToString('N')
     $new = "$Destination.stage.$nonce"
     $old = "$Destination.recovery.$nonce"
@@ -34,8 +38,13 @@ function Copy-SafeBinary([string]$Source, [string]$Destination) {
                 catch { throw "Could not restore '$Destination'; original retained at '$old': $_" }
                 throw $installError
             }
-            # A running executable may stay mapped until it exits.
+            # A running executable may stay mapped until it exits; rename it to
+            # `.old.<pid>.<ts>` so cleanup_stale_old_binaries removes it later.
             Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+            if ([IO.File]::Exists($old)) {
+                $retired = "$Destination.old.$PID.$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
+                try { [IO.File]::Move($old, $retired) } catch {}
+            }
         } else {
             [IO.File]::Move($new, $Destination)
         }

@@ -1229,13 +1229,16 @@ pub fn execute_update(opts: &UpdateOptions) -> Result<Value, String> {
         };
 
         let dest_exe = layout.bin_dir.join("agy-computer-use.exe");
+        cleanup_stale_old_binaries(&layout.bin_dir);
         atomic_replace_binary(&staged_exe, &dest_exe)?;
 
         if let Some(ref dll_src) = staged_dll {
             let dest_dll = layout.bin_dir.join("agy_desktop.dll");
             atomic_replace_binary(dll_src, &dest_dll)?;
             if layout.is_cargo_repo {
-                let ffi_dll = layout.root_dir.join("ffi").join("bin").join("agy_desktop.dll");
+                let ffi_bin = layout.root_dir.join("ffi").join("bin");
+                cleanup_stale_old_binaries(&ffi_bin);
+                let ffi_dll = ffi_bin.join("agy_desktop.dll");
                 atomic_replace_binary(dll_src, &ffi_dll)?;
             }
         }

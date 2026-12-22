@@ -11,9 +11,17 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 // on the same volume, without ever truncating the live file.
 struct Stage(PathBuf);
 
+fn stage_parent(dst: &Path) -> io::Result<&Path> {
+    match dst.parent() {
+        Some(p) if p.as_os_str().is_empty() => Ok(Path::new(".")),
+        Some(p) => Ok(p),
+        None => Err(io::ErrorKind::InvalidInput.into()),
+    }
+}
+
 impl Stage {
     fn new(dst: &Path) -> io::Result<Self> {
-        let parent = dst.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let parent = stage_parent(dst)?;
         fs::create_dir_all(parent)?;
         loop {
             let dir = parent.join(format!(
@@ -182,6 +190,11 @@ fn register(path: &Path, entry: Value) -> io::Result<()> {
     let mut new = serde_json::to_vec_pretty(&root).map_err(io::Error::other)?;
     new.push(b'\n');
     if let Some(bytes) = &original {
+        if fs::read(path)? != *bytes {
+            return Err(io::Error::other(
+                "config changed during registration; retry",
+            ));
+        }
         let mut backup = path.as_os_str().to_os_string();
         backup.push(".bak");
         let backup = PathBuf::from(backup);
@@ -362,6 +375,16 @@ mod tests {
                 _ => unreachable!(),
             }
         }
+    }
+
+    #[test]
+    fn stage_parent_handles_bare_filenames_and_nested_paths() {
+        assert_eq!(stage_parent(Path::new("app.exe")).unwrap(), Path::new("."));
+        assert_eq!(
+            stage_parent(Path::new("bin/app.exe")).unwrap(),
+            Path::new("bin")
+        );
+        assert!(stage_parent(Path::new("/")).is_err());
     }
 
     #[cfg(windows)]

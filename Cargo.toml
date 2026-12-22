@@ -9,6 +9,7 @@ members = [
     "crates/agy-server",
     "crates/agy-ffi",
     "crates/agy-installer",
+    "crates/agy-install-files",
 ]
 exclude = [
     "tests-parity",

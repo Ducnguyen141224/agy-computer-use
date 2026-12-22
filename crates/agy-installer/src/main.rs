@@ -512,42 +512,7 @@ pub fn extract_zip_bytes(zip_bytes: &[u8], dest_dir: &Path) -> Result<(), String
     Ok(())
 }
 
-fn atomic_replace_file(src: &Path, dst: &Path) -> Result<(), String> {
-    if let Some(parent) = dst.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Không thể tạo thư mục '{}': {e}", parent.display()))?;
-        if let Ok(entries) = fs::read_dir(parent) {
-            for e in entries.flatten() {
-                let n = e.file_name().to_string_lossy().to_ascii_lowercase();
-                if n.contains(".exe.old") || n.contains(".dll.old") {
-                    let _ = fs::remove_file(e.path());
-                }
-            }
-        }
-    }
-    let backup = PathBuf::from(format!(
-        "{}.old.{}.{}",
-        dst.display(),
-        std::process::id(),
-        now_epoch_ms()
-    ));
-    let mut renamed = false;
-    if dst.exists() && fs::remove_file(dst).is_err() {
-        fs::rename(dst, &backup)
-            .map_err(|e| format!("Không thể thay thế tệp đang chạy '{}': {e}", dst.display()))?;
-        renamed = true;
-    }
-    if let Err(e) = fs::copy(src, dst) {
-        if renamed {
-            let _ = fs::rename(&backup, dst);
-        }
-        return Err(format!("Không thể chép tệp '{}': {e}", dst.display()));
-    }
-    if renamed {
-        let _ = fs::remove_file(&backup);
-    }
-    Ok(())
-}
+use agy_install_files::replace_binary as atomic_replace_file;
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     if !src.is_dir() {
@@ -753,7 +718,7 @@ where
 
         let staged_dll = stage.join("bin").join("agy_desktop.dll");
         if staged_dll.is_file() {
-            let _ = atomic_replace_file(&staged_dll, &dest_bin.join("agy_desktop.dll"));
+            atomic_replace_file(&staged_dll, &dest_bin.join("agy_desktop.dll"))?;
         }
 
         for folder in ["extension", ".agent", "ffi"] {
@@ -771,7 +736,7 @@ where
         ] {
             let sf = stage.join(file_name);
             if sf.is_file() {
-                let _ = atomic_replace_file(&sf, &cfg.install_dir.join(file_name));
+                atomic_replace_file(&sf, &cfg.install_dir.join(file_name))?;
             }
         }
 

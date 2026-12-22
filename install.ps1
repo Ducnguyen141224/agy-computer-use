@@ -18,18 +18,39 @@ $ErrorActionPreference = 'Stop'
 
 function Copy-SafeBinary([string]$Source, [string]$Destination) {
     $parent = [IO.Path]::GetDirectoryName($Destination)
-    if ($parent) { [IO.Directory]::CreateDirectory($parent) | Out-Null }
-    Get-ChildItem -LiteralPath $parent -Filter '*.old.*' -ErrorAction SilentlyContinue |
-        Remove-Item -Force -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath $Destination) {
-        try {
-            Remove-Item -Force -LiteralPath $Destination -ErrorAction Stop
-        } catch {
-            $backup = "$Destination.old.$PID.$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
-            Move-Item -Force -LiteralPath $Destination -Destination $backup -ErrorAction Stop
-        }
+    if ($parent) {
+        [IO.Directory]::CreateDirectory($parent) | Out-Null
+        Get-ChildItem -LiteralPath $parent -Filter '*.old.*' -ErrorAction SilentlyContinue |
+            Remove-Item -Force -ErrorAction SilentlyContinue
     }
-    Copy-Item -Force -LiteralPath $Source -Destination $Destination
+    $nonce = [Guid]::NewGuid().ToString('N')
+    $new = "$Destination.stage.$nonce"
+    $old = "$Destination.recovery.$nonce"
+    try {
+        [IO.File]::Copy($Source, $new, $false)
+        if ([IO.File]::Exists($Destination)) {
+            # Preserve the original until the complete staged file is in place.
+            [IO.File]::Move($Destination, $old)
+            try { [IO.File]::Move($new, $Destination) }
+            catch {
+                $installError = $_
+                try { [IO.File]::Move($old, $Destination) }
+                catch { throw "Could not restore '$Destination'; original retained at '$old': $_" }
+                throw $installError
+            }
+            # A running executable may stay mapped until it exits; rename it to
+            # `.old.<pid>.<ts>` so cleanup_stale_old_binaries removes it later.
+            Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+            if ([IO.File]::Exists($old)) {
+                $retired = "$Destination.old.$PID.$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
+                try { [IO.File]::Move($old, $retired) } catch {}
+            }
+        } else {
+            [IO.File]::Move($new, $Destination)
+        }
+    } finally {
+        Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
+    }
 }
 
 $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { '' }

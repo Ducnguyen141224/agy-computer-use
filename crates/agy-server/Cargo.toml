@@ -11,6 +11,7 @@ name = "agy-computer-use"
 path = "src/main.rs"
 
 [dependencies]
+agy-install-files = { path = "../agy-install-files" }
 agy-browser = { path = "../agy-browser" }
 agy-protocol = { path = "../agy-protocol" }
 agy-quickjs = { path = "../agy-quickjs" }

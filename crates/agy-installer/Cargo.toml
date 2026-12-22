@@ -11,6 +11,7 @@ name = "agy-installer"
 path = "src/main.rs"
 
 [dependencies]
+agy-install-files = { path = "../agy-install-files" }
 flate2 = "1.0"
 serde_json = { version = "1.0", features = ["preserve_order"] }
 sha2 = "0.10"

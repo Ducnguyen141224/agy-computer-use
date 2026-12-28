@@ -418,6 +418,12 @@ impl WorkflowPool {
         };
 
         let browser_mode = backend.is_browser_scoped();
+        if args.get("browser_once").is_some() && !browser_mode {
+            return Err(AgyError::new(
+                "BROWSER_NOT_ACTIVE",
+                "The temporary browser scope is unavailable.",
+            ));
+        }
         let session_id = if !browser_mode {
             let info = self.call_native(
                 backend.as_ref(),

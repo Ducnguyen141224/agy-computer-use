@@ -9,7 +9,8 @@ Call `agy-computer-use` tools directly on **Turn 1** via `call_mcp_tool` (`Serve
 
 ## Direct Turn-1 `call_mcp_tool` Signatures
 - **`browser_session`**: `{ operation: "start"|"end"|"info"|"handoff"|"resume_handoff", chrome_profile?: "<dir|email>", handoff_note?: "..." }` (always omit `connection` so it defaults to `"existing"` on the user's running Chrome).
-- **`desktop_run`**: `{ code: "<synchronous QuickJS body>", max_steps?: 1..120, timeout_ms?: 100..90000 }`.
+- **`desktop_run`**: `{ code: "<synchronous QuickJS body>", browser_once?: "existing", max_steps?: 1..120, timeout_ms?: 100..90000 }`.
+- For self-contained Chrome tasks without an active session, use one `desktop_run` with `browser_once: "existing"`. Batch reads, scrolling and verification in the script and return compact results. The host ends this session automatically, including on error. Use manual sessions for follow-up steps or login.
 - **`browser_tabs`**: `{ operation: "new"|"list"|"activate"|"navigate"|"back"|"forward"|"reload"|"close"|"mark_deliverable"|"list_user_tabs"|"claim_tab", url?: "...", tab_id?: "...", keep_open?: true, timeout_ms?: 500..10000 }` (`timeout_ms` max is **`10000`**).
 - **`browser_read`**: `{ tab_id: "...", operation: "snapshot"|"text"|"ocr", format?: "flat"|"tree", include_text?: false, include_iframes?: true, max_chars?: 4000 }`.
 - **`browser_act`**: `{ tab_id: "...", action: "click"|"right_click"|"double_click"|"hover"|"fill"|"clear"|"type"|"paste"|"select_text"|"press"|"check"|"uncheck"|"select_option"|"scroll"|"mouse_wheel"|"drag"|"click_point"|"mouse_move"|"drag_point"|"click_mark"|"click_ocr", ref?: "b1", locator?: { role?, name?, exact?: false }, text?: "...", html?: "...", key?: "...", direction?: "down"|"up", amount?: 650, observe_after?: "none"|"diff"|"snapshot" }` (note: `click_point`/`mouse_move`/`click_mark` require `capture_id` from `browser_capture` or `browser_read ocr`).
@@ -35,4 +36,4 @@ Call `agy-computer-use` tools directly on **Turn 1** via `call_mcp_tool` (`Serve
 ## Safety, Profile Selection & Cleanup
 - If `CHROME_PROFILE_SELECTION_REQUIRED` is returned, immediately ask the user which Chrome profile (`Name (email)`) to open via `ask_question`, then call `browser_session { operation: "start", chrome_profile: "<chosen dir or email>" }`.
 - Use `browser_session handoff` / `resume_handoff` for login/2FA/CAPTCHA (never solve CAPTCHAs).
-- **Never call `control_end` or `browser_session end` mid-flow** — call `browser_session { operation: "end" }` and `desktop_system { operation: "control_end" }` **once** at the very end. Never auto-resume after `USER_STOPPED` (`Escape`) without a new user instruction.
+- For manual sessions only, call `browser_session { operation: "end" }` and `desktop_system { operation: "control_end" }` once at the end. Never auto-resume after `USER_STOPPED` (`Escape`) without a new user instruction.

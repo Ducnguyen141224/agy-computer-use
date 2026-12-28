@@ -5657,10 +5657,15 @@ impl BrowserController {
 
                 if let Some((ref th, _, _)) = target_opt {
                     if !matches!(action_name, "scroll" | "mouse_wheel") && !headless {
-                        let _ = entry
-                            .page
-                            .scroll_into_view_and_box(th, timeout_ms.min(900))
-                            .await;
+                        // Newly loaded tabs can still be laying out their viewport.
+                        // Otherwise only the final actionability check needs to
+                        // sample geometry twice; the cue reads its own live box.
+                        let ready = entry.page.last_dom_ready_ms();
+                        if ready == 0 || now_epoch_ms().saturating_sub(ready) < 200 {
+                            let _ = entry.page.scroll_into_view_and_box(th, timeout_ms.min(900)).await;
+                        } else {
+                            entry.page.scroll_into_view_if_needed(th, timeout_ms.min(900)).await;
+                        }
                     }
                 }
 
@@ -6127,7 +6132,7 @@ impl BrowserController {
                                 const [ax, ay] = readPos();
                                 return { moved: ax !== bx || ay !== by, vw: innerWidth || 1280, vh: innerHeight || 800 };
                             }
-                            const dur = Math.min(220, Math.max(140, Math.round(Math.abs(args.delta) * 0.22)));
+                            const dur = Math.min(130, Math.max(72, Math.round(Math.abs(args.delta) * 0.13)));
                             const t0 = performance.now();
                             let appliedX = 0, appliedY = 0;
                             const nextFrame = cb => {
@@ -6202,7 +6207,7 @@ impl BrowserController {
                                 let total_dx = if vertical { 0.0 } else { delta as f64 };
                                 let total_dy = if vertical { delta as f64 } else { 0.0 };
                                 if smooth_visual {
-                                    let ticks = 6usize;
+                                    let ticks = 4usize;
                                     let mut sent_x = 0.0f64;
                                     let mut sent_y = 0.0f64;
                                     for i in 1..=ticks {

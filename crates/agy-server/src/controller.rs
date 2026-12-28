@@ -432,6 +432,33 @@ impl DesktopController {
             ));
         }
 
+        let once = name == "desktop_run" && args.get("browser_once").is_some();
+        if once {
+            // The serial queue protects ownership from start through cleanup.
+            // Never take over a persistent session (including a user handoff).
+            if self.browser.scoped() {
+                return Err(AgyError::new(
+                    "BROWSER_SESSION_EXISTS",
+                    "Omit browser_once to use the active session.",
+                ));
+            }
+            let start = match args["browser_once"].as_str() {
+                Some("existing") => json!({"operation":"start","connection":"existing"}),
+                Some("isolated_headless") => {
+                    json!({"operation":"start","connection":"isolated","headless":true})
+                }
+                _ => return Err(AgyError::invalid_argument("Unsupported browser_once mode.")),
+            };
+            if let Err(err) = self
+                .browser
+                .request_result("browser_session", &start, cancel.clone())
+                .await
+            {
+                let _ = self.browser.close(false).await;
+                return Err(err);
+            }
+        }
+
         let needs_control_arm = (matches!(
             name,
             "desktop_windows"
@@ -442,7 +469,7 @@ impl DesktopController {
                 | "desktop_read"
                 | "desktop_act"
                 | "desktop_batch"
-        ) || (name == "desktop_run" && !self.browser.scoped())
+        ) || (name == "desktop_run" && !once && !self.browser.scoped())
             || (name == "desktop_system" && is_desktop_mutating("system", &args)))
             && !self.vision.is_user_stopped();
 
@@ -495,9 +522,17 @@ impl DesktopController {
             .await
             .map_err(|e| {
                 AgyError::new("NATIVE_ERROR", format!("Workflow task join failed: {e}"))
-            })?;
+            }).and_then(|run| run);
 
-            done_notify.notify_waiters();
+            done_notify.notify_one();
+            if once {
+                let closed = self.browser.close(false).await;
+                self.workflows.close_browser_runtime();
+                // Preserve the original workflow error, especially unknown delivery.
+                if res.is_ok() {
+                    closed?;
+                }
+            }
             return res;
         }
 

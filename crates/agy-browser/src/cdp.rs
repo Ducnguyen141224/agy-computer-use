@@ -2293,11 +2293,11 @@ impl CdpPage {
         }
     }
 
-    pub async fn scroll_into_view_and_box(
+    pub(crate) async fn scroll_into_view_if_needed(
         &self,
         handle: &RemoteElementHandle,
         timeout_ms: u64,
-    ) -> AgyResult<Option<RectBox>> {
+    ) {
         let _ = self
             .conn
             .send(
@@ -2307,6 +2307,14 @@ impl CdpPage {
                 timeout_ms.min(1200),
             )
             .await;
+    }
+
+    pub async fn scroll_into_view_and_box(
+        &self,
+        handle: &RemoteElementHandle,
+        timeout_ms: u64,
+    ) -> AgyResult<Option<RectBox>> {
+        self.scroll_into_view_if_needed(handle, timeout_ms).await;
         let val = self
             .call_on_handle_json(
                 handle,
@@ -2327,27 +2335,33 @@ impl CdpPage {
         });
         // Short layout-stability check (0.5px tolerance, 180ms cap) prevents misclicks during smooth scroll.
         let settle_deadline = Instant::now() + Duration::from_millis(180);
-        while Instant::now() < settle_deadline {
+        loop {
             tokio::time::sleep(Duration::from_millis(20)).await;
             let Ok(v2) = self
                 .call_on_handle_json(
                     handle,
-                    "function() { const r = this.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }",
+                    "function() { if (!this.isConnected) return null; const r = this.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }",
                     None,
                     false,
                     600,
                 )
                 .await
             else {
-                break;
+                return Ok(None);
             };
             let Ok(next_rect) = serde_json::from_value::<RectBox>(v2) else {
-                break;
+                return Ok(None);
             };
-            let moved = (next_rect.x - rect.x).abs() > 0.5 || (next_rect.y - rect.y).abs() > 0.5;
+            let moved = (next_rect.x - rect.x).abs() > 0.5
+                || (next_rect.y - rect.y).abs() > 0.5
+                || (next_rect.width - rect.width).abs() > 0.5
+                || (next_rect.height - rect.height).abs() > 0.5;
             rect = next_rect;
             if !moved {
                 break;
+            }
+            if Instant::now() >= settle_deadline {
+                return Ok(None);
             }
         }
         if handle.cdp_frame_id != self.main_cdp_frame_id() {

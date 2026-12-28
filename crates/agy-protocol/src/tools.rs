@@ -637,10 +637,11 @@ fn build_all_tools() -> Vec<ToolDefinition> {
     // 11. desktop_run
     list.push(ToolDefinition {
         name: "desktop_run".to_string(),
-        description: "Run bounded synchronous JavaScript against desktop.* or browser.* APIs (when a browser session is active) in a persistent isolated RAM runtime. Load desktop_help topic runtime first. Variables in state survive successful calls. A first failed step halts execution.".to_string(),
+        description: "Batch dependent steps in synchronous QuickJS. For a self-contained Chrome task set browser_once to existing. Example code: const t=browser.openTab('https://example.com'); return t.text({max_chars:3000}); The host opens and closes that scope. Omit browser_once for desktop.* or an active browser session with persistent state. First failed step halts execution.".to_string(),
         input_schema: object_schema(
             vec![
                 ("code", string_schema(20000)),
+                ("browser_once", json!({"type":"string","enum":["existing","isolated_headless"]})),
                 ("max_steps", integer_schema(1, 120, Some(30))),
                 ("timeout_ms", integer_schema(100, 90000, Some(25000))),
             ],

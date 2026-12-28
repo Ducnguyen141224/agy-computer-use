@@ -1336,6 +1336,88 @@ impl InMemoryBrowserFixture {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "opens an isolated visible Chrome for a local latency measurement"]
+async fn chrome_action_latency() {
+    struct Visible;
+    impl HostBridge for Visible {
+        fn request(&self, _: &str, _: &Value) -> Result<Value, AgyError> {
+            Ok(json!({"token":"bench", "armed":true, "cued":true}))
+        }
+        fn is_user_stopped(&self) -> bool {
+            false
+        }
+        fn generation(&self) -> u64 {
+            1
+        }
+    }
+    let _guard = env_test_lock().lock().await;
+    let mut fixture = InMemoryBrowserFixture::start().await;
+    let ctrl = BrowserController::with_options(Arc::new(Visible), false);
+    ctrl.request_result(
+        "browser_session",
+        &json!({"operation":"start","connection":"isolated","browser":"chrome","headless":false}),
+        None,
+    )
+    .await
+    .unwrap();
+    let tab = ctrl
+        .request_result(
+            "browser_tabs",
+            &json!({"operation":"new","url":format!("{}/main?tab=A",fixture.base_url)}),
+            None,
+        )
+        .await
+        .unwrap();
+    let id = &tab["tab_id"];
+    for action in ["click", "scroll"] {
+        let mut samples = Vec::new();
+        for i in 0..11 {
+            let args = if action == "click" {
+                json!({"tab_id":id,"action":"click","locator":{"selector":"#check"}})
+            } else {
+                json!({"tab_id":id,"action":"scroll","direction":if i%2==0 {"down"} else {"up"},"pixels":650})
+            };
+            let start = Instant::now();
+            ctrl.request_result("browser_act", &args, None)
+                .await
+                .unwrap();
+            let ms = start.elapsed().as_secs_f64() * 1000.;
+            let snap = ctrl
+                .request_result(
+                    "browser_read",
+                    &json!({"tab_id":id,"operation":"snapshot","include_text":false,"limit":60}),
+                    None,
+                )
+                .await
+                .unwrap();
+            if action == "click" {
+                let el = snap["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|el| el["role"] == "checkbox")
+                    .unwrap();
+                assert_eq!(el["checked"], i % 2 == 0, "{el}");
+            } else {
+                let y = snap["scroll"]["y"].as_f64().unwrap();
+                assert_eq!(y > 300., i % 2 == 0, "scroll={y}");
+            }
+            if i > 0 {
+                samples.push(ms);
+            }
+        }
+        samples.sort_by(f64::total_cmp);
+        eprintln!(
+            "{action} n=10 median={:.2}ms max={:.2}ms",
+            (samples[4] + samples[5]) / 2.,
+            samples[9]
+        );
+    }
+    ctrl.shutdown().await;
+    fixture.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn live_headless_browser_pure_rust_cdp_full_e2e_parity() {
     let _env_guard = env_test_lock().lock().await;
     let channel = if find_chrome_executable().is_some() {

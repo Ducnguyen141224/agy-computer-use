@@ -190,6 +190,17 @@ fn mcp_stdio_end_to_end_protocol_uia3_browser_and_quickjs_workflow() {
         }),
     );
     if b_start["result"]["isError"] == json!(false) {
+        let nested = rpc_call(
+            &mut stdin,
+            &mut reader,
+            110,
+            "tools/call",
+            json!({"name":"desktop_run","arguments":{
+                "browser_once":"existing", "code":"return 1;"
+            }}),
+        );
+        assert_eq!(nested["result"]["isError"], true);
+        assert!(nested.to_string().contains("BROWSER_SESSION_EXISTS"));
         // While browser_session is active, desktop_windows must be blocked with BROWSER_SCOPE_ACTIVE
         let blocked = rpc_call(
             &mut stdin,
@@ -247,6 +258,33 @@ fn mcp_stdio_end_to_end_protocol_uia3_browser_and_quickjs_workflow() {
             json!({ "name": "browser_session", "arguments": { "operation": "end" } }),
         );
         assert_eq!(b_end["result"]["isError"], false);
+
+        // A single MCP call owns its session. Both outcomes must clean up,
+        // and browser-only code must never inherit desktop permissions.
+        for (id, code, fails) in [
+            (160, "const t=browser.openTab('about:blank'); return {count:browser.tabs({operation:'list'}).tabs.length};", false),
+            (162, "desktop.windows({});", true),
+        ] {
+            let once = rpc_call(
+                &mut stdin, &mut reader, id, "tools/call",
+                json!({"name":"desktop_run","arguments":{
+                    "browser_once":"isolated_headless", "code":code
+                }}),
+            );
+            assert_eq!(once["result"]["isError"], fails, "{once}");
+            let body: Value = serde_json::from_str(once["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+            if fails {
+                assert!(body.to_string().contains("BROWSER_SCOPE_ACTIVE"), "{body}");
+            } else {
+                assert_eq!(body["result"]["count"], 1);
+            }
+            let info = rpc_call(
+                &mut stdin, &mut reader, id + 1, "tools/call",
+                json!({"name":"browser_session","arguments":{"operation":"info"}}),
+            );
+            let state: Value = serde_json::from_str(info["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(state["scoped"], false, "{state}");
+        }
 
         // Starting again and calling `desktop_system { operation: "control_end" }` must also end browser scope cleanly
         let b_start2 = rpc_call(

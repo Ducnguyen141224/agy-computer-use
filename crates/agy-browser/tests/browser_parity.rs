@@ -2834,3 +2834,91 @@ async fn live_headless_existing_cdp_connection_reuse_claim_tab_handoff_and_profi
     pre_opened.close_and_cleanup().await;
     fixture.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn live_text_deltas_wait_and_reset_in_real_chrome() {
+    let _guard = env_test_lock().lock().await;
+    let mut fixture = InMemoryBrowserFixture::start().await;
+    let ctrl = BrowserController::with_options(Arc::new(OcrMockHostBridge::new()), false);
+    ctrl.request_result(
+        "browser_session",
+        &json!({"operation":"start","connection":"isolated","browser":"chrome","headless":true}),
+        None,
+    )
+    .await
+    .unwrap();
+    let tab = ctrl
+        .request_result(
+            "browser_tabs",
+            &json!({"operation":"new","url":format!("{}/main?tab=A",fixture.base_url)}),
+            None,
+        )
+        .await
+        .unwrap();
+    let id = &tab["tab_id"];
+    let first = ctrl
+        .request_result(
+            "browser_read",
+            &json!({"tab_id":id,"operation":"live"}),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(first["kind"], "full");
+    assert!(
+        first["text"].as_str().unwrap().contains("Timer idle"),
+        "{first}"
+    );
+    let same = ctrl
+        .request_result(
+            "browser_read",
+            &json!({"tab_id":id,"operation":"live","after":first["revision"],"wait_ms":35}),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(same["kind"], "unchanged");
+    assert!(same.get("text").is_none());
+    ctrl.request_result(
+        "browser_act",
+        &json!({"tab_id":id,"action":"click","locator":{"selector":"#arm"}}),
+        None,
+    )
+    .await
+    .unwrap();
+    let now = Instant::now();
+    let diff = ctrl
+        .request_result(
+            "browser_read",
+            &json!({"tab_id":id,"operation":"live","after":first["revision"],"wait_ms":3000}),
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(now.elapsed().as_millis() < 2500);
+    assert_eq!(diff["kind"], "delta", "{diff}");
+    assert!(diff["lines"].to_string().contains("Changed after capture"));
+    assert_ne!(diff["revision"], first["revision"]);
+    assert!(diff.to_string().len() < first.to_string().len());
+    eprintln!(
+        "live bytes full={} unchanged={} delta={} wait={}ms",
+        first.to_string().len(),
+        same.to_string().len(),
+        diff.to_string().len(),
+        diff["elapsed_ms"]
+    );
+    for (after, tail) in [(&first["revision"], false), (&diff["revision"], true)] {
+        let reset = ctrl
+            .request_result(
+                "browser_read",
+                &json!({"tab_id":id,"operation":"live","after":after,"tail":tail}),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(reset["reset"], true);
+        assert_eq!(reset["kind"], "full");
+    }
+    ctrl.shutdown().await;
+    fixture.stop();
+}

@@ -106,13 +106,13 @@ pub fn build_browser_tools() -> Vec<ToolDefinition> {
         ),
         (
             "browser_read",
-            "Read DOM text/refs (format=\"items\" or compact indented format=\"tree\", optional include_iframes=true) or zero-image-token Local Windows OCR (operation=ocr for canvas/PDF/image tabs) from one managed tab. Password values excluded. Set include_text:false in snapshot for compact control-only reads.",
+            "Use live for compact main-page text, then pass after=revision with optional wait_ms for changed lines (at/remove are zero-based line splice, tail reads the end). Read DOM text/refs (format=\"items\" or compact indented format=\"tree\", optional include_iframes=true) or zero-image-token Local Windows OCR (operation=ocr for canvas/PDF/image tabs) from one managed tab. Password values excluded. Set include_text:false in snapshot for compact control-only reads.",
             obj_schema(
                 vec![
                     ("tab_id", id()),
                     (
                         "operation",
-                        json!({ "type": "string", "enum": ["snapshot", "text", "ocr"] }),
+                        json!({ "type": "string", "enum": ["snapshot", "text", "ocr", "live"] }),
                     ),
                     ("ref", id()),
                     ("locator", locator_schema()),
@@ -124,6 +124,9 @@ pub fn build_browser_tools() -> Vec<ToolDefinition> {
                     ("limit", int_schema(1, 100)),
                     ("max_marks", int_schema(1, 200)),
                     ("max_chars", int_schema(100, 50000)),
+                    ("after", id()),
+                    ("wait_ms", int_schema(0, 5000)),
+                    ("tail", json!({"type":"boolean"})),
                     ("include_text", json!({ "type": "boolean" })),
                     ("language", str_schema(40)),
                     ("timeout_ms", timeout_ms()),
@@ -408,6 +411,32 @@ pub fn validate_browser_call(name: &str, args: &Map<String, Value>) -> AgyResult
 
     if name == "browser_read" {
         let op = str_arg("operation").unwrap_or("");
+        if op == "live" {
+            if has("ref") || has("locator") || has("limit") {
+                return Err(AgyError::invalid_argument(
+                    "live reads the main document. Omit ref, locator and limit.",
+                ));
+            }
+            if has("wait_ms") && !has("after") {
+                return Err(AgyError::invalid_argument(
+                    "Supply after from a previous live read before waiting.",
+                ));
+            }
+            if let (Some(wait), Some(timeout)) = (
+                args.get("wait_ms").and_then(Value::as_u64),
+                args.get("timeout_ms").and_then(Value::as_u64),
+            ) {
+                if wait.saturating_add(100) > timeout {
+                    return Err(AgyError::invalid_argument(
+                        "Leave 100 ms above wait_ms in timeout_ms.",
+                    ));
+                }
+            }
+        } else if has("after") || has("wait_ms") || has("tail") {
+            return Err(AgyError::invalid_argument(
+                "after, wait_ms and tail require operation=live.",
+            ));
+        }
         if has("language") && op != "ocr" {
             return Err(AgyError::invalid_argument(
                 "language on browser_read applies only to operation=ocr.",

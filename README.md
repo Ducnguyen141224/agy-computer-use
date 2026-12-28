@@ -18,11 +18,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ducnguyen141224/agy-computer-use/releases"><img src="docs/assets/badges/release-rust.svg" alt="AGY Computer Use v1.6.1 Pure Rust"></a>
+  <a href="https://github.com/Ducnguyen141224/agy-computer-use/releases"><img src="docs/assets/badges/release-rust.svg" alt="AGY Computer Use v2.0.0 Pure Rust"></a>
   <a href="LICENSE"><img src="docs/assets/badges/license-mit.svg" alt="Giấy phép MIT"></a>
 </p>
 
-<p align="center"><strong>v1.6.1 Pure Rust</strong> · Bộ cài giao diện 1-click <code>Setup.exe</code> · Warm WGC &amp; Batched UIA2 · Screencast-first Chrome · STA Watchdog chống treo · 20 công cụ MCP · Local OCR ~7–54 ms</p>
+<p align="center"><strong>v2.0.0 Pure Rust</strong> · Bộ cài giao diện 1-click <code>Setup.exe</code> · Warm WGC &amp; Batched UIA2 · Screencast-first Chrome · STA Watchdog chống treo · 20 công cụ MCP · Local OCR ~7–54 ms</p>
 
 <p align="center">
   <a href="https://github.com/Ducnguyen141224/agy-computer-use/releases">Trang phát hành</a> ·
@@ -49,6 +49,8 @@
 <p align="center"><sub>Tách bạch hai chế độ hiển thị: toàn máy tính lái chuột chính + viền xanh liền mạch; trình duyệt chỉ hiện chuột ảo trong tab và giữ tự do chuột của bạn.</sub></p>
 
 ## Tính năng
+
+**[Bản 2.0 và hướng dẫn đọc dữ liệu theo thời gian thực](docs/realtime.md)** hỗ trợ chờ DOM thay đổi, đọc phần văn bản mới và lọc nội dung khi cuộn trong một lượt QuickJS.
 
 | | Bạn có thể làm gì? |
 | --- | --- |

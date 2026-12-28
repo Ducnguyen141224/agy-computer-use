@@ -119,6 +119,7 @@ struct TabMutState {
     fresh_read: bool,
     stamp_object_id: Option<String>,
     last_snapshot: Option<LastSnapshot>,
+    live: Option<crate::live::Sample>,
     pending_dialog_action: Option<JoinHandle<AgyResult<()>>>,
 }
 
@@ -150,6 +151,7 @@ impl TabEntry {
                 fresh_read: false,
                 stamp_object_id: None,
                 last_snapshot: None,
+                live: None,
                 pending_dialog_action: None,
             }),
         })
@@ -160,6 +162,7 @@ impl TabEntry {
         let mut st = self.state.lock().ok()?;
         st.fresh_read = false;
         st.last_snapshot = None;
+        st.live = None;
         st.refs.clear();
         st.ref_order.clear();
         st.captures.clear();
@@ -879,7 +882,9 @@ impl BrowserController {
         }
 
         let timeout_ms = args.get("timeout_ms").and_then(Value::as_u64).unwrap_or(
-            if name == "browser_session" {
+            if name == "browser_read" && op == "live" {
+                6000
+            } else if name == "browser_session" {
                 35000
             } else if name == "browser_tabs" && matches!(op, "new" | "navigate") {
                 12000
@@ -3749,12 +3754,86 @@ impl BrowserController {
             .collect()
     }
 
+    async fn read_live(entry: &Arc<TabEntry>, args: &Value, timeout_ms: u64) -> AgyResult<Value> {
+        let started = Instant::now();
+        let epoch = entry.revision.load(Ordering::SeqCst);
+        let url = entry.page.url();
+        let limit = args["max_chars"].as_u64().unwrap_or(1800).clamp(100, 50000) as usize;
+        let tail = args["tail"].as_bool().unwrap_or(false);
+        let after = args["after"].as_str();
+        let old = entry.state.lock().ok().and_then(|st| {
+            st.live
+                .as_ref()
+                .filter(|s| {
+                    Some(s.id.as_str()) == after
+                        && s.limit == limit
+                        && s.tail == tail
+                        && s.url == url
+                })
+                .cloned()
+        });
+        let wait = args["wait_ms"]
+            .as_u64()
+            .unwrap_or(0)
+            .min(5000)
+            .min(timeout_ms.saturating_sub(100));
+        let frame = entry.page.resolve_frame_record(None).await?;
+        let result = entry
+            .page
+            .call_in_frame(
+                &frame,
+                crate::live::READ,
+                &json!({"limit":limit, "tail":tail, "signal":old.as_ref().map(|s| s.signal),
+                    "wait":if old.is_some() {wait} else {0}}),
+                true,
+                true,
+                None,
+                timeout_ms,
+            )
+            .await?;
+        let data = &result["value"];
+        let bad = || AgyError::new("BROWSER_ERROR", "Invalid live text response.");
+        let text = data["text"]
+            .as_str()
+            .filter(|s| s.len() <= limit * 4)
+            .ok_or_else(bad)?;
+        let mut current = crate::live::Sample::new(
+            text.to_owned(),
+            data["clipped"].as_bool().ok_or_else(bad)?,
+            data["signal"].as_u64().ok_or_else(bad)?,
+            tail,
+            limit,
+            url,
+        );
+        let mut out = current.reply(old.as_ref());
+        out["revision"] = json!(current.id);
+        if current.clipped {
+            out["truncated"] = json!(true);
+        }
+        if after.is_some() && old.is_none() {
+            out["reset"] = json!(true);
+        }
+        out["elapsed_ms"] = json!(started.elapsed().as_millis());
+        let mut state = entry.state.lock().map_err(|_| bad())?;
+        if epoch != entry.revision.load(Ordering::SeqCst) || current.url != entry.page.url() {
+            return Err(AgyError::new(
+                "STALE_BROWSER_REF",
+                "Page changed during live read. Read again.",
+            ));
+        }
+        state.live = Some(current);
+        Ok(out)
+    }
+
     async fn handle_read(
         &self,
         entry: &Arc<TabEntry>,
         args: &Value,
         timeout_ms: u64,
     ) -> AgyResult<Value> {
+        if args["operation"] == "live" {
+            return Self::read_live(entry, args, timeout_ms).await;
+        }
         self.prune_refs(entry).await;
         let op = args.get("operation").and_then(Value::as_str).unwrap_or("");
         let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
@@ -6132,7 +6211,7 @@ impl BrowserController {
                                 const [ax, ay] = readPos();
                                 return { moved: ax !== bx || ay !== by, vw: innerWidth || 1280, vh: innerHeight || 800 };
                             }
-                            const dur = Math.min(130, Math.max(72, Math.round(Math.abs(args.delta) * 0.13)));
+                            const dur = Math.min(68, Math.max(22, Math.round(Math.abs(args.delta) * 0.045)));
                             const t0 = performance.now();
                             let appliedX = 0, appliedY = 0;
                             const nextFrame = cb => {
@@ -6150,8 +6229,7 @@ impl BrowserController {
                                     const stepX = targetX - appliedX;
                                     const stepY = targetY - appliedY;
                                     if (stepX !== 0 || stepY !== 0) {
-                                        if (target) target.scrollBy(stepX, stepY);
-                                        else window.scrollBy(stepX, stepY);
+                                        (target || window).scrollBy({left:stepX, top:stepY, behavior:'instant'});
                                         appliedX = targetX;
                                         appliedY = targetY;
                                     }

@@ -2,6 +2,7 @@ pub mod cdp;
 pub mod controller;
 pub mod extension_hub;
 pub mod js_snippets;
+mod live;
 pub mod native_host;
 pub mod util;
 

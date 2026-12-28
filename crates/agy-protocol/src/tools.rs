@@ -637,7 +637,7 @@ fn build_all_tools() -> Vec<ToolDefinition> {
     // 11. desktop_run
     list.push(ToolDefinition {
         name: "desktop_run".to_string(),
-        description: "Batch dependent steps in synchronous QuickJS. For a self-contained Chrome task set browser_once to existing. Example code: const t=browser.openTab('https://example.com'); return t.text({max_chars:3000}); The host opens and closes that scope. Omit browser_once for desktop.* or an active browser session with persistent state. First failed step halts execution.".to_string(),
+        description: "Batch dependent steps in synchronous QuickJS. For a self-contained Chrome task set browser_once to existing. Example code: const t=browser.openTab('https://example.com'); return t.live({max_chars:1800}); Use t.collect({contains:'term',scrolls:2,max_chars:1500}) for dynamic feeds; t.live({after:prev.revision,wait_ms:1200}) for updates. The host opens and closes that scope. Omit browser_once for desktop.* or an active browser session with persistent state. First failed step halts execution.".to_string(),
         input_schema: object_schema(
             vec![
                 ("code", string_schema(20000)),

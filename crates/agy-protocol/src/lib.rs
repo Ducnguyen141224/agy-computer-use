@@ -53,6 +53,20 @@ mod tests {
     }
 
     #[test]
+    fn live_reads_scope_wait_and_baseline_to_the_tab() {
+        valid("browser_read", json!({"operation":"live","tab_id":"t","tail":true,"after":"r","wait_ms":5000}));
+        for args in [
+            json!({"operation":"live","tab_id":"t","wait_ms":300}),
+            json!({"operation":"live","tab_id":"t","ref":"b1"}),
+            json!({"operation":"live","tab_id":"t","after":"r","wait_ms":300,"timeout_ms":300}),
+            json!({"operation":"text","tab_id":"t","after":"r"}),
+            json!({"operation":"snapshot","tab_id":"t","tail":true}),
+        ] {
+            invalid("browser_read", args);
+        }
+    }
+
+    #[test]
     fn reader_continuations_and_batch_lifecycle_guards() {
         for bad in [
             json!({"operation": "snapshot"}),

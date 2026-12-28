@@ -29,6 +29,33 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
+    fn collect_filters_and_deduplicates_live_lines_in_one_workflow() {
+        let runtime = WorkflowRuntime::new();
+        let res = runtime.run(
+            r#"const t = browser.bindTab("tab-demo");
+               return t.collect({scrolls:1, contains:"tin moi", max_chars:120});"#,
+            RunOptions::with_timeout_ms(2500),
+            |method, args_json| {
+                let args: Value = serde_json::from_str(args_json).unwrap();
+                assert_eq!(args["tab_id"], "tab-demo");
+                if method == "browser:act" {
+                    assert_eq!(args["action"], "scroll");
+                    return ok_envelope(json!({"delivery":"sent"}));
+                }
+                assert_eq!(method, "browser:read");
+                assert_eq!(args["operation"], "live");
+                if args["after"] == "first" {
+                    ok_envelope(json!({"kind":"delta","lines":["Tin mới A","Tin mới B"],"revision":"second"}))
+                } else {
+                    ok_envelope(json!({"kind":"full","text":"Menu\nTin mới A","revision":"first"}))
+                }
+            },
+        );
+        assert!(res.ok, "{res:?}");
+        assert_eq!(res.value, Some(json!({"text":"Tin mới A\nTin mới B","truncated":false,"scrolls":1})));
+    }
+
+    #[test]
     fn quickjs_retains_guest_state_while_host_globals_and_function_constructors_remain_isolated() {
         let runtime = WorkflowRuntime::new();
         let opts = RunOptions::with_timeout_ms(2500);

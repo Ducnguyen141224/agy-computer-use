@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "agy-computer-use",
   "displayName": "Windows Computer Use",
-  "version": "1.6.1",
-  "description": "Pure-Rust Windows UIA3, local Windows OCR, and signed-in Chrome computer use with 180Hz smooth visual indicators and QuickJS workflows.",
+  "version": "2.0.0",
+  "description": "Windows UIA and local OCR, signed-in Chrome, event-driven text updates, compact feed reads and bounded QuickJS workflows.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Mở Calculator trên Windows, tính 125 * 48 và kiểm tra kết quả hiển thị",

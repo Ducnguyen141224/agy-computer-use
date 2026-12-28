@@ -2336,13 +2336,26 @@ impl CdpPage {
         // Short layout-stability check (0.5px tolerance, 180ms cap) prevents misclicks during smooth scroll.
         let settle_deadline = Instant::now() + Duration::from_millis(180);
         loop {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            // Recheck layout at paint time, with a timer for occluded tabs.
             let Ok(v2) = self
                 .call_on_handle_json(
                     handle,
-                    "function() { if (!this.isConnected) return null; const r = this.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }",
+                    r#"function() {
+                      return new Promise(resolve => {
+                        let frame, timer;
+                        const read = () => {
+                          clearTimeout(timer);
+                          cancelAnimationFrame(frame);
+                          if (!this.isConnected) return resolve(null);
+                          const r = this.getBoundingClientRect();
+                          resolve({ x: r.x, y: r.y, width: r.width, height: r.height });
+                        };
+                        frame = requestAnimationFrame(read);
+                        timer = setTimeout(read, 24);
+                      });
+                    }"#,
                     None,
-                    false,
+                    true,
                     600,
                 )
                 .await

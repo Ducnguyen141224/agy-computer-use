@@ -169,6 +169,7 @@ struct ExecTrackers {
     latch: Option<AgyError>,
     steps: usize,
     characters: usize,
+    browser_ms: u128,
     emitted: Vec<Value>,
     artifacts: Vec<Value>,
 }
@@ -468,6 +469,7 @@ impl WorkflowPool {
             latch: None,
             steps: 0,
             characters: 0,
+            browser_ms: 0,
             emitted: Vec::new(),
             artifacts: Vec::new(),
         }));
@@ -584,6 +586,7 @@ impl WorkflowPool {
                 "elapsed_ms": elapsed_ms,
                 "metrics": {
                     "native_response_characters": tr.characters,
+                    "browser_ms": tr.browser_ms,
                     "output_policy": "selected return/emits only; image bytes excluded",
                     "token_usage": Value::Null
                 },
@@ -827,7 +830,9 @@ fn dispatch_workflow_step(
             }
         }
 
+        let started = Instant::now();
         let reply = backend.browser_request(&tool_name, &parameters, cancel);
+        trackers.lock().unwrap_or_else(|e| e.into_inner()).browser_ms += started.elapsed().as_millis();
         return match reply {
             Err(err) => latch_and_return(err),
             Ok(data) if data.get("verification").and_then(Value::as_str) == Some("failed") => {

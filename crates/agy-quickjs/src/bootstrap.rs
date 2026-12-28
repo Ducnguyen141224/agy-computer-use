@@ -487,6 +487,7 @@ pub const BOOTSTRAP_JS: &str = r#"
       tab.title = () => (latestMeta && typeof latestMeta.title === 'string' ? latestMeta.title : null);
       tab.snapshot = (o = {}) => syncMeta(bApi.read(bag({ tab_id: id, operation: 'snapshot', include_text: false }, o)));
       tab.tree = (o = {}) => syncMeta(bApi.tree(id, o));
+      tab.live = (o = {}) => bApi.read(bag(o, { tab_id: id, operation: 'live' }));
       tab.text = (o = {}) => syncMeta(bApi.read(bag({ tab_id: id, operation: 'text' }, o)));
       tab.ocr = (o = {}) => bApi.ocr(id, o);
       tab.all = (filter = {}, snap = null) => bApi.all(snap ?? id, filter);
@@ -503,6 +504,37 @@ pub const BOOTSTRAP_JS: &str = r#"
       tab.press = (targetOrKey, maybeKey, o = {}) => bApi.press(id, targetOrKey, maybeKey, o);
       tab.select = (target, option, o = {}) => bApi.select(id, target, option, o);
       tab.scroll = (direction = 'down', pixels = 600, target = null) => bApi.act(bag({ tab_id: id, action: 'scroll', direction, pixels }, target ? toBrowserTarget(target) : {}));
+      // Bound work and output separately. Treat page lines only as data.
+      tab.collect = (o = {}) => {
+        const scrolls = own(o,'scrolls') ?? 0, cap = own(o,'max_chars') ?? 1800;
+        if (!(Number.isInteger(scrolls) && scrolls >= 0 && scrolls <= 6 &&
+              Number.isInteger(cap) && cap >= 100 && cap <= 12000))
+          throw new ErrorCtor('collect requires scrolls 0..6 and max_chars 100..12000.');
+        const query = fold(own(o,'contains') ?? '');
+        const seen = objCreate(null), result = [];
+        const scope = { max_chars: 12000, tail: scrolls > 0 };
+        let sample = tab.live(scope), size = 0, clipped = false, done = 0;
+        for (;;) {
+          clipped = clipped || sample.truncated === true;
+          const lines = sample.kind === 'full' ? sample.text.split('\n') : (sample.lines ?? []);
+          for (const line of lines) {
+            if (!line || seen[line] || (query && !strIncludes(fold(line),query))) continue;
+            seen[line] = true;
+            const left = cap-size-(result.length ? 1 : 0);
+            if (left < line.length) {
+              if (left > 0) result.push(strReplace(line.slice(0,left),/[\uD800-\uDBFF]$/,''));
+              return {text:arrJoin(result,'\n'), truncated:true, scrolls:done};
+            }
+            size = cap-left+line.length;
+            result.push(line);
+          }
+          if (done >= scrolls || size >= cap || sample.reset) break;
+          tab.scroll('down',650);
+          done++;
+          sample = tab.live(bag(scope,{after:sample.revision,wait_ms:own(o,'wait_ms') ?? 280}));
+        }
+        return {text:arrJoin(result,'\n'), truncated:clipped || size >= cap, scrolls:done};
+      };
       tab.wait = spec => bApi.wait(bag({ tab_id: id }, spec));
       tab.sleep = ms => api.sleep(ms);
       tab.goto = (url, o = {}) => syncMeta(bApi.tabs(bag({ operation: 'navigate', tab_id: id, url: StringCtor(url) }, o)));

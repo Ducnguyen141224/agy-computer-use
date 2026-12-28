@@ -41,6 +41,17 @@ struct UiPulse {
     target_stamp: String,
 }
 
+impl UiPulse {
+    // A focus change alone often precedes the real asynchronous update.
+    fn has_visible_change(&self, before: &Self) -> bool {
+        self.foreground != before.foreground
+            || self.title != before.title
+            || (self.target_stamp != "unavailable"
+                && before.target_stamp != "unavailable"
+                && self.target_stamp != before.target_stamp)
+    }
+}
+
 fn action_verb(action: &str) -> &'static str {
     match action {
         "click" | "click_point" | "click_mark" | "click_ocr" => "đang bấm",
@@ -658,7 +669,9 @@ impl DesktopEngine {
 
         let observe_after =
             arg_text(args, "observe_after", 40)?.unwrap_or_else(|| "none".to_string());
-        let pre_pulse = if matches!(observe_after.as_str(), "diff" | "snapshot") {
+        let pre_pulse = if matches!(observe_after.as_str(), "diff" | "snapshot")
+            && !has_prop(args, "settle_ms")
+        {
             self.capture_ui_pulse(&window, target.as_ref())
         } else {
             UiPulse {
@@ -710,7 +723,7 @@ impl DesktopEngine {
                     }
                 } else if has_mods || non_left || multi_click {
                     self.physical_element_action(args, &t, "click", hooks)?;
-                } else if control_active && self.try_physical_click_on_element(args, &t, hooks) {
+                } else if control_active && self.try_physical_click_on_element(args, &t, hooks)? {
                     // Executed real OS mouse click at verified visible center
                 } else if t.element.invoke().unwrap_or(false) {
                     // Semantic InvokePattern
@@ -1350,14 +1363,14 @@ impl DesktopEngine {
         if settle_ms == 0 {
             return Ok(());
         }
-        if delivery == "already_satisfied" {
-            return self.delay_ms(settle_ms.min(20), hooks);
-        }
-        if expectation_waited && !explicit_settle {
-            return self.delay_ms(settle_ms.min(25), hooks);
-        }
         if explicit_settle {
             return self.delay_ms(settle_ms, hooks);
+        }
+        if delivery == "already_satisfied" {
+            return self.check_stop(hooks);
+        }
+        if expectation_waited {
+            return self.delay_ms(settle_ms.min(25), hooks);
         }
 
         let sw = Instant::now();
@@ -1365,16 +1378,17 @@ impl DesktopEngine {
         let mut quiet_slices = 0usize;
         while (sw.elapsed().as_millis() as u64) < settle_ms {
             let rem = settle_ms.saturating_sub(sw.elapsed().as_millis() as u64);
-            let slice = rem.min(25);
+            let slice = rem.min(if previous.has_visible_change(pre_pulse) {
+                16
+            } else {
+                25
+            });
             if slice == 0 {
                 break;
             }
             self.delay_ms(slice, hooks)?;
             let current = self.capture_ui_pulse(window, target);
-            if current.foreground != pre_pulse.foreground
-                && current == previous
-                && sw.elapsed() >= Duration::from_millis(60)
-            {
+            if current == previous && current.has_visible_change(pre_pulse) {
                 quiet_slices += 1;
                 if quiet_slices >= 2 {
                     break;
@@ -1618,28 +1632,64 @@ impl DesktopEngine {
         legacy_default_action_at_point(pt.x, pt.y, &expected_name)
     }
 
+    fn send_click(
+        &self,
+        window: &WindowEntry,
+        point: WinPoint,
+        button: &str,
+        count: i32,
+        check: &mut impl FnMut() -> AgyResult<()>,
+        hooks: &dyn VisionHooks,
+    ) -> AgyResult<()> {
+        check()?;
+        hooks.presentation_request(&json!({
+            "operation": "pointer",
+            "x": point.x,
+            "y": point.y,
+            "pulse": true,
+            "handoff": true
+        }))?;
+        // The foreground or hit target can change during handoff or between clicks.
+        let mut checked = || {
+            check()?;
+            let hit = root_ancestor(window_from_point(point));
+            if !foreground_owns(window.handle)
+                || (hit != window.handle && !self.owns_overlay_hwnd(hit, hooks))
+            {
+                return Err(AgyError::new(
+                    "NOT_ACTIONABLE",
+                    "Click target lost focus or became covered. Observe again.",
+                ));
+            }
+            Ok(())
+        };
+        click_at(point.x, point.y, button, count, &mut checked, |ms| {
+            self.delay_ms(ms, hooks)
+        })
+    }
+
     fn try_physical_click_on_element(
         &self,
         args: &Value,
         target: &ElementEntry,
         hooks: &dyn VisionHooks,
-    ) -> bool {
+    ) -> AgyResult<bool> {
         let Ok(bounds) = target.element.bounding_rect() else {
-            return false;
+            return Ok(false);
         };
         if bounds.is_empty() || bounds.width < 2.0 || bounds.height < 2.0 {
-            return false;
+            return Ok(false);
         }
         let pt = WinPoint::new(
             (bounds.x + bounds.width / 2.0) as i32,
             (bounds.y + bounds.height / 2.0) as i32,
         );
         if !foreground_owns(target.window.handle) {
-            return false;
+            return Ok(false);
         }
         let top_hit = root_ancestor(window_from_point(pt));
         if top_hit != target.window.handle && !self.owns_overlay_hwnd(top_hit, hooks) {
-            return false;
+            return Ok(false);
         }
         let mut hit = self.uia.from_point(pt.x, pt.y).ok();
         let mut matches = false;
@@ -1652,7 +1702,7 @@ impl DesktopEngine {
             hit = self.uia.parent(&h);
         }
         if !matches {
-            return false;
+            return Ok(false);
         }
         let button = arg_text(args, "button", 20)
             .ok()
@@ -1661,26 +1711,9 @@ impl DesktopEngine {
         let count = arg_number(args, "count", 1, 1, 3).unwrap_or(1);
         let mut check = || self.check_stop(hooks);
         with_pointer_modifiers(args, &mut check, |chk| {
-            click_at(
-                pt.x,
-                pt.y,
-                &button,
-                count,
-                chk,
-                |ms| {
-                    let _ = self.delay_ms(ms, hooks);
-                },
-                |px, py| {
-                    let _ = hooks.presentation_request(&json!({
-                        "operation": "pointer",
-                        "x": px,
-                        "y": py,
-                        "pulse": true
-                    }));
-                },
-            )
+            self.send_click(&target.window, pt, &button, count, chk, hooks)
         })
-        .is_ok()
+        .map(|_| true)
     }
 
     fn physical_element_action(
@@ -1712,24 +1745,7 @@ impl DesktopEngine {
         };
         let mut check = || self.check_stop(hooks);
         with_pointer_modifiers(args, &mut check, |chk| {
-            click_at(
-                from.x,
-                from.y,
-                &button,
-                count,
-                chk,
-                |ms| {
-                    let _ = self.delay_ms(ms, hooks);
-                },
-                |px, py| {
-                    let _ = hooks.presentation_request(&json!({
-                        "operation": "pointer",
-                        "x": px,
-                        "y": py,
-                        "pulse": true
-                    }));
-                },
-            )
+            self.send_click(&target.window, from, &button, count, chk, hooks)
         })
     }
 
@@ -2094,24 +2110,7 @@ impl DesktopEngine {
 
         let mut check = || self.check_stop(hooks);
         with_pointer_modifiers(args, &mut check, |chk| match action {
-            "click_point" => click_at(
-                point.x,
-                point.y,
-                &button,
-                count,
-                chk,
-                |ms| {
-                    let _ = self.delay_ms(ms, hooks);
-                },
-                |px, py| {
-                    let _ = hooks.presentation_request(&json!({
-                        "operation": "pointer",
-                        "x": px,
-                        "y": py,
-                        "pulse": true
-                    }));
-                },
-            ),
+            "click_point" => self.send_click(window, point, &button, count, chk, hooks),
             "mouse_move" => position_pointer(point.x, point.y, chk),
             "mouse_wheel" => wheel_at(point.x, point.y, vertical, horizontal, chk),
             _ => Ok(()),
@@ -2270,24 +2269,7 @@ impl DesktopEngine {
         self.consume_capture_everywhere(&capture_id, hooks);
         let mut check = || self.check_stop(hooks);
         with_pointer_modifiers(args, &mut check, |chk| {
-            click_at(
-                point.x,
-                point.y,
-                &button,
-                count,
-                chk,
-                |ms| {
-                    let _ = self.delay_ms(ms, hooks);
-                },
-                |px, py| {
-                    let _ = hooks.presentation_request(&json!({
-                        "operation": "pointer",
-                        "x": px,
-                        "y": py,
-                        "pulse": true
-                    }));
-                },
-            )
+            self.send_click(window, point, &button, count, chk, hooks)
         })
     }
 
@@ -2577,24 +2559,7 @@ impl DesktopEngine {
 
         let mut check = || self.check_stop(hooks);
         with_pointer_modifiers(args, &mut check, |chk| {
-            click_at(
-                point.x,
-                point.y,
-                &button,
-                count,
-                chk,
-                |ms| {
-                    let _ = self.delay_ms(ms, hooks);
-                },
-                |px, py| {
-                    let _ = hooks.presentation_request(&json!({
-                        "operation": "pointer",
-                        "x": px,
-                        "y": py,
-                        "pulse": true
-                    }));
-                },
-            )
+            self.send_click(window, point, &button, count, chk, hooks)
         })
     }
 
@@ -2953,4 +2918,34 @@ fn parse_ltrb_or_xywh(val: &Value) -> Option<WinRect> {
         return Some(WinRect::from_xywh(x as i32, y as i32, w as i32, h as i32));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UiPulse;
+
+    #[test]
+    fn settle_needs_more_than_focus_or_temporarily_missing_uia() {
+        let before = UiPulse {
+            foreground: 1,
+            title: "Fixture".into(),
+            target_stamp: "unchecked".into(),
+            ..Default::default()
+        };
+        let mut after = before.clone();
+        assert!(!after.has_visible_change(&before));
+        after.focused_id = "button".into();
+        assert!(!after.has_visible_change(&before));
+        after.target_stamp = "unavailable".into();
+        assert!(!after.has_visible_change(&before));
+        assert!(!before.has_visible_change(&after));
+        after.target_stamp = "checked".into();
+        assert!(after.has_visible_change(&before));
+        after = before.clone();
+        after.title.push_str(" saved");
+        assert!(after.has_visible_change(&before));
+        after = before.clone();
+        after.foreground = 2;
+        assert!(after.has_visible_change(&before));
+    }
 }

@@ -1840,19 +1840,17 @@ where
     Ok(())
 }
 
-pub fn click_at<C, D, P>(
+pub fn click_at<C, D>(
     x: i32,
     y: i32,
     button: &str,
     count: i32,
     check_stop: &mut C,
     mut delay_ms: D,
-    mut pulse_fn: P,
 ) -> AgyResult<()>
 where
     C: FnMut() -> AgyResult<()>,
-    D: FnMut(u64),
-    P: FnMut(i32, i32),
+    D: FnMut(u64) -> AgyResult<()>,
 {
     if !matches!(button, "left" | "right" | "middle") || !(1..=3).contains(&count) {
         return Err(AgyError::invalid_argument(
@@ -1861,7 +1859,6 @@ where
     }
     require_released_modifiers()?;
     position_pointer(x, y, check_stop)?;
-    delay_ms(16);
 
     let (down_flag, up_flag) = match button {
         "left" => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
@@ -1870,23 +1867,37 @@ where
     };
     // SAFETY: Pure Win32 system setting query.
     let dbl_time = unsafe { GetDoubleClickTime() };
-    let inter_click_ms = (dbl_time / 4).clamp(24, 70) as u64;
+    let inter_click_ms = (dbl_time / 8).clamp(16, 32) as u64;
 
     for idx in 0..count {
-        pulse_fn(x, y);
-        struct UpGuard(MOUSE_EVENT_FLAGS);
-        impl Drop for UpGuard {
-            fn drop(&mut self) {
-                send_unconditional_release(make_mouse_input(0, 0, self.0, 0));
+        if idx > 0 {
+            delay_ms(inter_click_ms)?;
+            let mut actual = POINT::default();
+            // SAFETY: valid POINT out parameter. Do not follow a moved cursor.
+            if unsafe { GetPhysicalCursorPos(&mut actual) }.is_err()
+                || actual.x.abs_diff(x) > 1
+                || actual.y.abs_diff(y) > 1
+            {
+                return Err(AgyError::with_details(
+                    "INPUT_POSITION_CHANGED",
+                    "Pointer moved between clicks. Remaining clicks cancelled.",
+                    json!({ "delivery": "unknown", "completed_clicks": idx }),
+                ));
             }
         }
-        let _up = UpGuard(up_flag);
-        let mut down = [make_mouse_input(0, 0, down_flag, 0)];
-        send_checked(&mut down, check_stop)?;
-        delay_ms(32);
-        drop(_up);
-        if idx + 1 < count {
-            delay_ms(inter_click_ms);
+        // Keep one stop check per click, and enqueue down/up together so the
+        // scheduler cannot stretch the press or interleave a cursor move.
+        let up = make_mouse_input(0, 0, up_flag, 0);
+        let mut pair = [make_mouse_input(0, 0, down_flag, 0), up];
+        if send_inputs_tracked(&mut pair, check_stop)? != 2 {
+            // Tracking registers the press before SendInput. Always unwind
+            // incomplete delivery and never retry via UIA.
+            send_unconditional_release(up);
+            return Err(AgyError::with_details(
+                "INPUT_UNKNOWN",
+                "Click may have been partially delivered. Read the live UI before retrying.",
+                json!({ "delivery": "unknown" }),
+            ));
         }
     }
     Ok(())

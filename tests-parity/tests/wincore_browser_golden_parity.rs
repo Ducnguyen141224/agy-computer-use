@@ -32,6 +32,7 @@ const BTN_APPLY_ID: usize = 1001;
 
 struct TestGuiState {
     btn_clicks: Arc<AtomicUsize>,
+    reflect_clicks: bool,
     ocr_bgra: Vec<u8>,
     ocr_w: i32,
     ocr_h: i32,
@@ -49,7 +50,16 @@ unsafe extern "system" fn parity_wndproc(
             if id == BTN_APPLY_ID {
                 let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const TestGuiState;
                 if !ptr.is_null() {
-                    (*ptr).btn_clicks.fetch_add(1, Ordering::SeqCst);
+                    let count = (*ptr).btn_clicks.fetch_add(1, Ordering::SeqCst) + 1;
+                    if (*ptr).reflect_clicks {
+                        let title: Vec<u16> = format!("AGY Timing Fixture {count}\0")
+                            .encode_utf16()
+                            .collect();
+                        let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowTextW(
+                            hwnd,
+                            PCWSTR(title.as_ptr()),
+                        );
+                    }
                 }
             }
             LRESULT(0)
@@ -100,6 +110,7 @@ unsafe extern "system" fn parity_wndproc(
 }
 
 struct LiveTestWindow {
+    presses: Arc<AtomicUsize>,
     hwnd: isize,
     tid: u32,
     clicks: Arc<AtomicUsize>,
@@ -108,6 +119,8 @@ struct LiveTestWindow {
 
 impl LiveTestWindow {
     fn spawn(title: &str) -> Self {
+        let presses = Arc::new(AtomicUsize::new(0));
+        let observed_presses = presses.clone();
         let clicks = Arc::new(AtomicUsize::new(0));
         let clicks_clone = Arc::clone(&clicks);
         let title_owned = title.to_string();
@@ -144,6 +157,7 @@ impl LiveTestWindow {
 
             let state = Box::new(TestGuiState {
                 btn_clicks: clicks_clone,
+                reflect_clicks: title_owned == "AGY Timing Fixture",
                 ocr_bgra: bmp.bgra,
                 ocr_w: bmp.width as i32,
                 ocr_h: bmp.height as i32,
@@ -194,6 +208,10 @@ impl LiveTestWindow {
 
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                use windows::Win32::UI::WindowsAndMessaging::{WM_LBUTTONDBLCLK, WM_LBUTTONDOWN};
+                if matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
+                    observed_presses.fetch_add(1, Ordering::SeqCst);
+                }
                 if msg.message == WM_CLOSE {
                     let _ = DestroyWindow(hwnd);
                 } else {
@@ -209,6 +227,7 @@ impl LiveTestWindow {
             .expect("spawn test window");
         thread::sleep(Duration::from_millis(150));
         Self {
+            presses,
             hwnd,
             tid,
             clicks,
@@ -267,6 +286,86 @@ impl WorkflowBackend for LiveCrossCrateWorkflowBackend {
 }
 
 static GUI_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[test]
+#[ignore = "moves the physical cursor on an interactive Windows desktop"]
+fn desktop_click_latency() {
+    use std::time::Instant;
+    let _guard = GUI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGY_DESKTOP_TEST_SCOPE", "f1e2d3c4b5a697887766554433221100");
+    let vision = Arc::new(VisionEngine::new());
+    let core = WinCoreService::new_for_current_desktop_testing(vision.clone()).unwrap();
+    let fixture = LiveTestWindow::spawn("AGY Timing Fixture");
+    let wins = core
+        .dispatch("windows", &json!({"query":"AGY Timing Fixture"}))
+        .unwrap();
+    let id = wins["windows"][0]["id"].as_str().unwrap();
+    core.dispatch("act", &json!({"action":"focus_window","window_id":id}))
+        .unwrap();
+    let lease = vision
+        .overlay()
+        .begin_lease(Some("AGY timing test".into()), false)
+        .unwrap();
+    let mut expected = 0;
+    for (mode, count, runs) in [
+        ("none", 1, 13),
+        ("snapshot", 1, 13),
+        ("none", 2, 3),
+        ("none", 3, 3),
+    ] {
+        let mut samples = Vec::new();
+        for i in 0..runs {
+            let found = core
+                .dispatch(
+                    "find",
+                    &json!({
+                        "window_id":id,"role":"button","name":"Apply Changes"
+                    }),
+                )
+                .unwrap();
+            let button = found["items"][0]["ref"].as_str().unwrap();
+            assert_eq!(
+                unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0
+                    as isize,
+                fixture.hwnd
+            );
+            let start = Instant::now();
+            let result = core
+                .dispatch(
+                    "act",
+                    &json!({
+                        "action":"click","ref":button,"observe_after":mode,"count":count
+                    }),
+                )
+                .unwrap();
+            let elapsed = start.elapsed().as_secs_f64() * 1000.;
+            assert_eq!(result["delivery"], "sent");
+            if mode == "snapshot" {
+                assert!(result["observation"].is_object(), "{result}");
+            }
+            expected += count;
+            while fixture.clicks.load(Ordering::SeqCst) < expected
+                && start.elapsed() < Duration::from_secs(2)
+            {
+                thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(fixture.clicks.load(Ordering::SeqCst), expected);
+            assert_eq!(fixture.presses.load(Ordering::SeqCst), expected);
+            if i > 0 {
+                samples.push(elapsed);
+            }
+        }
+        samples.sort_by(f64::total_cmp);
+        let n = samples.len();
+        eprintln!(
+            "{mode} count={count}: n={n} median={:.2}ms max={:.2}ms",
+            (samples[(n - 1) / 2] + samples[n / 2]) / 2.,
+            samples[n - 1]
+        );
+    }
+    vision.overlay().end_lease(&lease).unwrap();
+    vision.shutdown();
+}
 
 #[test]
 fn wincore_vision_incremental_cursor_config_merges_prior_profile() {

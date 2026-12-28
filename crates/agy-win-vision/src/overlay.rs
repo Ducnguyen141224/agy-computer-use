@@ -588,6 +588,7 @@ enum GuiCommand {
         point: PointI,
         pulse: bool,
         immediate: bool,
+        handoff: Option<mpsc::Sender<()>>,
     },
     TriggerCue {
         cue: PointerCue,
@@ -1969,7 +1970,13 @@ impl GuiThreadState {
                 point,
                 pulse,
                 immediate,
+                handoff,
             } => {
+                // The visual glide may still be decelerating. Finish it without
+                // allowing another frame to reposition the OS cursor during input.
+                if handoff.is_some() {
+                    self.pointer.drive_os_cursor = false;
+                }
                 if SafetyController::global().is_active() {
                     if self.custom.enabled {
                         let now = self.now_ms();
@@ -2005,6 +2012,14 @@ impl GuiThreadState {
                         }
                         let _ = self.render_custom_overlay(now);
                         self.frame_clock.wake();
+                    } else if handoff.is_some() {
+                        let now = self.now_ms();
+                        self.pointer
+                            .trajectory
+                            .snap_to(PointF::new(point.x as f32, point.y as f32), now);
+                        self.pointer.active_cue = PointerCue::Click;
+                        self.pointer.cue_at_ms = now;
+                        self.frame_clock.wake();
                     } else {
                         let _ = self.move_pointer(
                             point,
@@ -2016,6 +2031,9 @@ impl GuiThreadState {
                         );
                     }
                     self.sync_shared_visibility();
+                }
+                if let Some(ready) = handoff {
+                    let _ = ready.send(());
                 }
             }
             GuiCommand::TriggerCue { cue } => {
@@ -3325,11 +3343,28 @@ impl OverlayController {
                 let y = json_i32(args, "y", 0, -32768, 32767)?;
                 let pulse = json_bool(args, "pulse", false)?;
                 let immediate = json_bool(args, "immediate", false)?;
+                let wait = json_bool(args, "handoff", false)? && self.is_gui_started();
+                let (handoff, ack) = if wait {
+                    let (tx, rx) = mpsc::channel();
+                    (Some(tx), Some(rx))
+                } else {
+                    (None, None)
+                };
                 self.post_cmd_if_started(GuiCommand::MovePointerOnly {
                     point: PointI::new(x, y),
                     pulse,
                     immediate,
+                    handoff,
                 });
+                if let Some(ack) = ack {
+                    ack.recv_timeout(Duration::from_millis(250)).map_err(|_| {
+                        AgyError::new(
+                            "PRESENTATION_UNAVAILABLE",
+                            "Cursor handoff failed. No click was sent.",
+                        )
+                    })?;
+                    safety.check()?;
+                }
                 Ok(json!({ "ok": true }))
             }
             "trigger_cue" => {

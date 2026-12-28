@@ -316,9 +316,13 @@ pub fn parse_ocr_cache_from_value(
             });
         }
     } else {
-        // Synthesize phrases from `marks` when `phrases` array isn't explicitly attached
+        // Compact hybrid marks have labels but no geometry. Leave the scan
+        // empty so click_ocr resolves it in VisionEngine instead of at (0,0).
         for (idx, m) in marks_entries.iter().enumerate() {
-            if !m.name.is_empty() {
+            if matches!(m.role.as_str(), "ocr_text" | "ocr_word")
+                && !m.name.is_empty()
+                && !m.screen_bounds.is_empty()
+            {
                 phrases.push(OcrPhraseItem {
                     index: idx + 1,
                     text: m.name.clone(),

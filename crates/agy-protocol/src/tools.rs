@@ -358,7 +358,7 @@ fn build_all_tools() -> Vec<ToolDefinition> {
     // 6. desktop_system
     list.push(ToolDefinition {
         name: "desktop_system".to_string(),
-        description: "Windows apps/windows, layout snapping (snap_left/snap_right/center_window/set_topmost), displays, clipboard, shell and notifications. launch uses an executable/argument array. close is polite.".to_string(),
+        description: "Windows apps/windows, layout snapping (snap_left/snap_right/center_window/set_topmost), displays, clipboard, shell and notifications. launch uses an executable/argument array. close is polite. After USER_STOPPED and a new explicit user request to continue, call control_resume directly once. Check paused=false before starting fresh.".to_string(),
         input_schema: object_schema(
             vec![
                 (

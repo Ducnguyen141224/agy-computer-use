@@ -1066,6 +1066,7 @@ pub fn sync_antigravity_plugin_and_mcp(
         "command": exe_path.to_string_lossy().to_string(),
         "args": [],
         "tools": {
+            "desktop_system": { "eager": true },
             "desktop_windows": { "eager": true }
         }
     });
@@ -1668,6 +1669,13 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(plugin_dir.join("plugin.json")).unwrap())
                 .unwrap();
         assert_eq!(pjson["version"], "99.1.0");
+        let config: Value = serde_json::from_str(
+            &fs::read_to_string(plugin_dir.join("mcp_config.json")).unwrap(),
+        )
+        .unwrap();
+        let tools = &config["mcpServers"]["agy-computer-use"]["tools"];
+        assert_eq!(tools["desktop_system"]["eager"], true);
+        assert_eq!(tools["desktop_windows"]["eager"], true);
 
         let _ = fs::remove_dir_all(&sandbox);
     }

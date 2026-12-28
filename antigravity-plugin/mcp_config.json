@@ -10,6 +10,9 @@
         "${PLUGIN_ROOT}/scripts/run-mcp.ps1"
       ],
       "tools": {
+        "desktop_system": {
+          "eager": true
+        },
         "desktop_windows": {
           "eager": true
         }

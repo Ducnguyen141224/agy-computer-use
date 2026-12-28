@@ -530,7 +530,7 @@ impl WorkflowPool {
             let mut tr = trackers.lock().unwrap_or_else(|e| e.into_inner());
             if backend.is_user_stopped() {
                 tr.latch = Some(AgyError::user_stopped(
-                    "Escape stopped the workflow. Resume only after a new explicit user instruction.",
+                    "The workflow stopped. Control remains paused until explicit recovery.",
                 ));
             }
 

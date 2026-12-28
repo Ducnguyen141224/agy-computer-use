@@ -53,6 +53,28 @@ mod tests {
     }
 
     #[test]
+    fn only_stopped_workflows_include_direct_resume_guidance() {
+        for code in ["USER_STOPPED", "BROWSER_TIMEOUT"] {
+            let result = tool_result(&Ok(json!({
+                "execution_status":"failed", "verification":"failed",
+                "error":{"code":code}, "recovery":{"scoped_browser":true}
+            })));
+            let McpContentBlock::Text { ref text } = result.content[0] else {
+                panic!("missing workflow error");
+            };
+            let body: Value = serde_json::from_str(text).unwrap();
+            assert!(result.is_error);
+            assert_eq!(body["recovery"]["scoped_browser"], true);
+            assert_eq!(body.get("control_recovery").is_some(), code == "USER_STOPPED");
+        }
+        let result = tool_result(&Ok(json!({"result":{"error":{"code":"USER_STOPPED"}}})));
+        let McpContentBlock::Text { ref text } = result.content[0] else {
+            panic!("missing result");
+        };
+        assert!(!text.contains("control_recovery"));
+    }
+
+    #[test]
     fn live_reads_scope_wait_and_baseline_to_the_tab() {
         valid("browser_read", json!({"operation":"live","tab_id":"t","tail":true,"after":"r","wait_ms":5000}));
         for args in [

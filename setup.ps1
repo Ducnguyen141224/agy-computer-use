@@ -86,6 +86,7 @@ try {
         command = $exePath
         args = @()
         tools = [ordered]@{
+            desktop_system = [ordered]@{ eager = $true }
             desktop_windows = [ordered]@{ eager = $true }
         }
     }

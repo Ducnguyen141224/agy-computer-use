@@ -28,6 +28,12 @@ Mỗi tab giữ một bản văn bản giới hạn trong RAM. Không có after 
 
 Việc phát hiện thay đổi không xác nhận ngay tác vụ thành công. Kiểm tra đúng nội dung đích trước khi tiếp tục. Khi trạng thái gửi không rõ, đọc lại và tránh tự động bấm lần hai. Esc vẫn là đường dừng khẩn cấp. Không giữ luồng thu màn hình hoặc mic chạy nền.
 
+## Tiếp tục sau khi nhấn Esc
+
+Chỉ cần nhấn Esc một lần để dừng. Trạng thái dừng vẫn được giữ sau khi bạn nhả phím. Nếu gọi lại `desktop_run` khi đang dừng, plugin trả `USER_STOPPED` và không gửi thao tác.
+
+Khi bạn muốn tiếp tục tác vụ vừa dừng, hãy nhắn “tiếp tục” hoặc “lại đi”. Từ bản 2.0.1, hướng dẫn cho Antigravity yêu cầu AI gọi trực tiếp `desktop_system` với `{"operation":"control_resume"}` một lần, kiểm tra `paused=false` rồi đọc lại trạng thái hiện tại. AI chỉ làm phần còn lại và tránh lặp thao tác chưa rõ kết quả. Câu hỏi về trạng thái không cho phép tiếp tục.
+
 ## Thu thập nội dung trong một lượt
 
 collect đọc văn bản và trả các dòng duy nhất theo thứ tự gặp, gồm cả những dòng có thể biến mất ở lượt sau. Trường contains lọc theo từ khóa có hỗ trợ tiếng Việt không dấu. Mặc định không cuộn. Khi chỉ định cuộn, hàm theo dõi phần cuối 12.000 đơn vị UTF-16 của tài liệu, cuộn tối đa 6 lần và chờ mỗi lần tối đa 280 ms theo mặc định. Đặt wait_ms cao hơn với trang nạp chậm. Nội dung ở đầu trang rất dài có thể nằm ngoài phạm vi. Không dùng cách này khi cần số lần lặp chính xác hoặc dữ liệu toàn bộ trang.

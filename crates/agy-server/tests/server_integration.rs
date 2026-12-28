@@ -323,6 +323,41 @@ fn mcp_stdio_end_to_end_protocol_uia3_browser_and_quickjs_workflow() {
         .unwrap();
         assert_eq!(b_info_data["active"], false);
         assert_eq!(b_info_data["scoped"], false);
+
+        // One stop must block every retry, including browser_once, until
+        // the host sends an explicit direct resume after new user input.
+        let mut call = |id, name: &str, arguments: Value| -> Value {
+            let reply = rpc_call(
+                &mut stdin,
+                &mut reader,
+                id,
+                "tools/call",
+                json!({"name":name, "arguments":arguments}),
+            );
+            serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+        };
+        let start = json!({"operation":"start","connection":"isolated","headless":true});
+        assert_eq!(call(170, "browser_session", start)["ok"], true);
+        let stopped = call(171, "desktop_system", json!({"operation":"control_stop"}));
+        assert_eq!(stopped["paused"], true, "{stopped}");
+        for (id, args) in [
+            (172, json!({"code":"return 1;"})),
+            (173, json!({"browser_once":"isolated_headless","code":"return 2;"})),
+        ] {
+            let blocked = call(id, "desktop_run", args);
+            assert_eq!(blocked["error"]["code"], "USER_STOPPED", "{blocked}");
+            assert_eq!(blocked["error"]["details"]["delivery"], "not_sent");
+            assert_eq!(blocked["control_recovery"]["requires_new_user_instruction"], true);
+            assert_eq!(blocked["control_recovery"]["arguments"]["operation"], "control_resume");
+        }
+        assert_eq!(call(174, "desktop_system", json!({"operation":"control_status"}))["paused"], true);
+        let resumed = call(175, "desktop_system", json!({"operation":"control_resume"}));
+        assert_eq!(resumed["paused"], false, "{resumed}");
+        assert_eq!(call(176, "browser_session", json!({"operation":"info"}))["scoped"], false);
+        let fresh = call(177, "desktop_run", json!({
+            "browser_once":"isolated_headless", "code":"return browser.openTab('about:blank').id.length > 0;"
+        }));
+        assert_eq!(fresh["result"], true, "{fresh}");
     }
 
     let _ = rpc_call(

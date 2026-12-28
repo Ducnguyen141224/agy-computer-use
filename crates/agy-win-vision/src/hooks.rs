@@ -431,8 +431,10 @@ impl SafetyController {
             let reason = self.stop_reason_str().unwrap_or("escape");
             let msg = if reason == "physical_mouse_takeover" {
                 "Control was stopped because physical user mouse input took over. Inspect the UI; resume only after a new explicit user instruction."
+            } else if reason == "api" {
+                "Control is paused by a stop request. Resume only after a new explicit user instruction."
             } else {
-                "Control was stopped with Escape. Inspect the UI; resume only after a new explicit user instruction."
+                "Control is paused after Escape. Resume only after a new explicit user instruction."
             };
             return Err(AgyError::with_details(
                 "USER_STOPPED",

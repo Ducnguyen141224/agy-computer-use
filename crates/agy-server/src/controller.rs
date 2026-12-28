@@ -386,6 +386,24 @@ impl DesktopController {
             .ok_or_else(|| AgyError::new("UNKNOWN_TOOL", "Unknown desktop tool."))?;
         validate_call(tool, &args)?;
 
+        // A latched stop is not a new keypress. Reject before starting Chrome,
+        // allocating a workflow or attempting to reuse a stopped browser scope.
+        if self.vision.is_user_stopped() {
+            if name == "desktop_run" || (name == "browser_session" && op == "start") {
+                return Err(AgyError::with_details(
+                    "USER_STOPPED",
+                    "Control remains paused from a previous stop. Only after a new explicit user request to continue, call desktop_system with operation control_resume directly.",
+                    json!({"delivery":"not_sent","paused":true,"replayed_actions":0}),
+                ));
+            }
+            if name == "desktop_system" && op == "control_resume" && self.browser.scoped() {
+                // stop() disposes the connection but retains the scope. Retire
+                // it before unpausing so browser_once can start a fresh session.
+                self.browser.close(false).await?;
+                self.workflows.close_browser_runtime();
+            }
+        }
+
         if name.starts_with("browser_") {
             let reply = self.browser.request_result(name, &args, cancel).await;
             if name == "browser_session" && op == "end" && reply.is_ok() {

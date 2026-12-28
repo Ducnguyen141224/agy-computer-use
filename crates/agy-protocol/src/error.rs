@@ -171,6 +171,17 @@ fn is_js_truthy(val: Option<&Value>) -> bool {
     }
 }
 
+// Report the same recovery contract for direct errors and nested workflow
+// failures. This is advice for the host, never permission to resume by itself.
+fn control_recovery() -> Value {
+    json!({
+        "requires_new_user_instruction": true,
+        "action": "Only after the user explicitly asks to continue in a new message, make this direct call once. Verify paused=false and inspect current state. Never replay an uncertain action.",
+        "tool": "desktop_system",
+        "arguments": {"operation":"control_resume"}
+    })
+}
+
 /// Formats an `AgyResult<Value>` into an MCP `CallToolResult`, matching the strict protocol specification:
 /// - Strips `image` strings (except inside `result` or `emitted`) and replaces them in-place with `image_index`,
 ///   appending each stripped base64 PNG as `{ type: "image", data, mimeType: "image/png" }`.
@@ -180,8 +191,12 @@ fn is_js_truthy(val: Option<&Value>) -> bool {
 pub fn tool_result(reply: &AgyResult<Value>) -> CallToolResult {
     match reply {
         Err(error) => {
+            let mut envelope = err_envelope(error);
+            if error.code == "USER_STOPPED" {
+                envelope["control_recovery"] = control_recovery();
+            }
             let text =
-                serde_json::to_string(&err_envelope(error)).unwrap_or_else(|_| {
+                serde_json::to_string(&envelope).unwrap_or_else(|_| {
                     r#"{"ok":false,"error":{"code":"INTERNAL_ERROR","message":"Serialization failed."}}"#
                         .to_string()
                 });
@@ -216,6 +231,9 @@ pub fn tool_result(reply: &AgyResult<Value>) -> CallToolResult {
                 }
             }
 
+            if is_error && raw_data["error"]["code"] == "USER_STOPPED" {
+                text_obj.insert("control_recovery".to_owned(), control_recovery());
+            }
             let text = serde_json::to_string(&Value::Object(text_obj))
                 .unwrap_or_else(|_| format!(r#"{{"ok":{}}}"#, !is_error));
 

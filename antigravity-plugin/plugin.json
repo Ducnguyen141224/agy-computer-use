@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "agy-computer-use",
   "displayName": "Windows Computer Use",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Windows UIA and local OCR, signed-in Chrome, event-driven text updates, compact feed reads and bounded QuickJS workflows.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
